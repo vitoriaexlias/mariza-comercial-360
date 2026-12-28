@@ -1,0 +1,12 @@
+{
+  "framework": null,
+  "functions": {
+    "api/comercial.py": {
+      "includeFiles": "{index.html,analytics.js,logo-mariza.png,logo-mariza.jpeg}",
+      "maxDuration": 300
+    }
+  },
+  "routes": [
+    { "src": "/(.*)", "dest": "/api/comercial?__c360_path=/$1" }
+  ]
+}

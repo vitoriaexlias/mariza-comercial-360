@@ -80,6 +80,7 @@ body.nav-collapsed .app{margin-left:0;width:100%;padding-top:58px}
 
 .board-priorities{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px 12px;margin:8px 0;border:1px solid #e6c8c9;border-radius:8px;background:#fff7f0;color:#741720}.board-priorities p{margin:4px 0 0;font-size:12px;color:var(--muted)}.board-priorities .actions{flex-wrap:wrap}.board-priorities #board-priority-feedback{flex-basis:100%;font-size:12px;color:#23764d}.board-priorities #board-priority-feedback:empty{display:none}.board-priorities #board-priority-feedback.error{color:#a91c25}.board-priority-check{display:flex;align-items:center;gap:7px;padding:6px 0;cursor:pointer;color:#741720;font-weight:650}.board-priority-check input{width:17px;height:17px;accent-color:#a91c25;margin:0;cursor:pointer}.board-order:has(.board-priority-check input:checked){background:#fff8e9;border-top-color:#c59546;border-right-color:#c59546;border-bottom-color:#c59546}.board-navigation{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0 9px;color:var(--muted);font-size:12px}.board-navigation .actions{flex-wrap:nowrap}.board-navigation button{padding:4px 12px;font-size:16px;line-height:1.2}.order-board.dragging{cursor:grabbing;user-select:none}.order-board.dragging *{cursor:grabbing!important}.order-board:focus-visible{outline:2px solid #a91c25;outline-offset:2px}.board-order{overflow-wrap:anywhere}.board-order button{cursor:pointer}.board-lane{max-height:none;overflow:visible}.board-order:focus-within{outline:1px solid #b97273}.order-board::-webkit-scrollbar{height:12px}.order-board::-webkit-scrollbar-thumb{background:#b97273;border-radius:8px}.order-board::-webkit-scrollbar-track{background:#f1e3de;border-radius:8px}
 .public-view:not(.demo-open) [data-tab="admin"],.public-view:not(.demo-open) [data-admin-only],.public-view:not(.demo-open) #manual-stock,.public-view:not(.demo-open) #import-pending,.public-view #c-import-panel,.public-view #transfer-sheet,.public-view:not(.demo-open) #transfer-file-fallback,.demo-open #transfer-connection,.public-view #transfer-import-panel,.public-view:not(.demo-open) .priority-check,.public-view:not(.demo-open) .board-priority-check,.public-view:not(.demo-open) #p-board-priorities,.public-view:not(.demo-open) #priority-apply,.public-view:not(.demo-open) #priority-clear,.public-view:not(.demo-open) #a-save-policy,.public-view:not(.demo-open) #a-goal-save,.public-view:not(.demo-open) #a-controls .field:has(:is(#a-policy-category,#a-policy-limit,#a-goal-month,#a-goal-level,#a-goal-target,#a-goal-value,#a-goal-units,#a-price-table,#a-table-company)){display:none!important}
+.hosted-open #transfer-connection,.hosted-open #transfer-import-panel{display:none!important}
 .public-admin-link{display:none}
 .public-view:not(.demo-open) .public-admin-link{display:inline-block;padding:8px;color:inherit}
 </style></head>
@@ -129,6 +130,11 @@ body.nav-collapsed .app{margin-left:0;width:100%;padding-top:58px}
 <button id="c-reset">Limpar filtros</button>
 </div>
 <div class="commercial-topline"><div id="c-comparison-caption" class="comparison-caption"></div><details class="indicator-picker"><summary>Indicadores <span id="c-indicator-count"></span></summary><div id="c-indicators" class="indicator-options"></div></details></div>
+<section class="panel bi-panel" id="c-product-coverage" hidden>
+<h2>Vendedores e clientes por categoria ou produto</h2>
+<p class="note" id="c-product-coverage-caption"></p>
+<div id="c-product-coverage-results"></div>
+</section>
 <div class="cards commercial-cards" id="c-cards"></div>
 <div class="commercial-overview-grid"><section class="panel bi-panel"><div class="bi-panel-heading"><div><h2>Desempenho mês a mês</h2><p id="c-month-caption" class="note"></p></div><button id="c-clear-month" class="hidden">Todos os meses</button></div><div class="table comparison-table"><table><thead id="c-month-head"></thead><tbody id="c-month-rows"></tbody><tfoot id="c-month-total"></tfoot></table></div></section>
 <section class="panel bi-panel bi-chart"><div class="bi-panel-heading"><h2>Faturamento por ano</h2></div><div class="year-legend" id="c-year-legend"></div><div id="c-year-chart" class="year-chart"></div></section></div>
@@ -486,6 +492,23 @@ function cRenderTable(headId,bodyId,totalId,rows,total,dimension,isMonthly){
 function applyDrill(group,value){if(!group||value==="A conferir")return;const id={seller:"c-seller",customer:"c-client",category:"c-category",product:"c-product",sku:"c-product",supervisor_master:"c-supervisor",manager_master:"c-manager",uf:"c-uf",branch:"c-branch"}[group];if(!id)return;const clear=cDrills[group]===value;if(clear){delete cDrills[group];$(id).value=""}else{cDrills[group]=value;$(id).value=value}pages.c=0;renderCommercial()}
 function setupCommercialPeriods(){const dates=commercial.rows.filter(r=>r.type==="Faturado"&&r.date).map(r=>r.date).sort(),last=dates.at(-1)||"";const years=[...new Set(dates.map(x=>x.slice(0,4)))].sort().reverse(),old=$("c-year").value;$("c-year").innerHTML='<option value="">Personalizado</option>'+years.map(y=>'<option value="'+y+'">'+y+'</option>').join("");$("c-year").value=years.includes(old)?old:($("c-from").value.slice(0,4)===$("c-to").value.slice(0,4)?$("c-from").value.slice(0,4):"");const month=$("c-month").value;$("c-month").innerHTML='<option value="">Todos</option>'+Array.from({length:12},(_,i)=>'<option value="'+String(i+1).padStart(2,"0")+'">'+new Date(2026,i,1).toLocaleDateString("pt-BR",{month:"long"})+'</option>').join("");$("c-month").value=month;options("c-uf",commercial.rows.map(r=>r.uf),"Todas");options("c-branch",commercial.rows.map(r=>r.branch),"Todas");return last}
 function setCommercialPeriod(){const year=$("c-year").value,month=$("c-month").value;if(!year)return;const start=year+"-"+(month||"01")+"-01",end=month?year+"-"+month+"-"+new Date(Number(year),Number(month),0).getDate():year+"-12-31";const latest=commercial.rows.filter(r=>r.type==="Faturado"&&r.date>=start&&r.date<=end).reduce((a,r)=>r.date>a?r.date:a,"");const latestAll=commercial.rows.filter(r=>r.type==="Faturado"&&r.date).reduce((a,r)=>r.date>a?r.date:a,"");$("c-from").value=start;$("c-to").value=latestAll&&end>latestAll&&latest?latest:end;cMonthFocus="";pages.c=0;renderCommercial()}
+function renderProductCoverage(periods, from){
+ const category=$("c-category").value,product=$("c-product").value,panel=$("c-product-coverage");
+ panel.hidden=!(category||product);
+ if(panel.hidden)return;
+ $("c-product-coverage-caption").textContent=[category,product].filter(Boolean).join(" · ")+" · Faturamento no mesmo período de cada ano";
+ const year=Number(from.slice(0,4));
+ const labels=["Período selecionado","Ano anterior","Dois anos antes"];
+ $("c-product-coverage-results").innerHTML=[["seller","Vendedores"],["customer","Clientes"]].map(([field,title])=>{
+  const maps=periods.map(rows=>commercialAggregate(rows.filter(row=>row.type==="Faturado"),field));
+  const names=new Set(maps.flatMap(map=>[...map.keys()]));
+  names.delete("A conferir");
+  const people=[...names].sort((a,b)=>cCollator.compare(a,b));
+  const headings=labels.map((label,i)=>'<th scope="col">'+esc(year?String(year-i):label)+'</th>').join("");
+  const body=people.map(name=>'<tr><th scope="row">'+esc(name)+'</th>'+maps.map(map=>'<td>'+(map.has(name)?money(map.get(name).sales):"—")+'</td>').join("")+'</tr>').join("");
+  return '<details'+(field==="seller"?' open':'')+'><summary>'+title+' ('+qty(people.length)+')</summary><div class="table"><table><thead><tr><th scope="col">'+groupLabels[field]+'</th>'+headings+'</tr></thead><tbody>'+(body||'<tr><td colspan="4">Nenhum faturamento no recorte disponível.</td></tr>')+'</tbody></table></div></details>';
+ }).join("");
+}
 function renderCommercial(){
  const from=$("c-from").value,to=$("c-to").value,group=$("c-group").value;
  const allCurrent=commercialFilter(from,to),allPrior1=commercialFilter(previousDate(from,1),previousDate(to,1)),allPrior2=commercialFilter(previousDate(from,2),previousDate(to,2));
@@ -493,6 +516,7 @@ function renderCommercial(){
  if(cMonthFocus&&!monthly.some(r=>r.key===cMonthFocus))cMonthFocus="";
  const focus=(rows,offset)=>cMonthFocus?rows.filter(r=>(Number(r.date.slice(0,4))+offset)+r.date.slice(4,7)===cMonthFocus):rows;
  const rows=focus(allCurrent,0),prior1=focus(allPrior1,1),prior2=focus(allPrior2,2),invoiced=rows.filter(r=>r.type==="Faturado");
+ renderProductCoverage([rows,prior1,prior2],from);
  const grand=(r)=>commercialAggregate(r,"all").get("Total"),total=cValues(grand(rows),grand(prior1),grand(prior2)),fullTotal=cValues(grand(allCurrent),grand(allPrior1),grand(allPrior2));
  const cards=[['Faturamento bruto',money(total.sales),"Vendas com quantidade faturada diferente de zero","Faturado"],['Bonificação',money(total.bonus),"Detalhar bonificações","Bonificação"],['Ruptura',money(total.loss),"Detalhar rupturas","Ruptura"],["Devoluções",money(total.returns),qty(total.returnLines)+" itens · "+qty(total.returnWithoutValue)+" sem valor de devolução","Devolução"]];
  const insight=(label,value,desc,key)=>'<button class="card '+(cRankMetric===key?'selected':'')+'" data-insight="'+key+'"><span>'+esc(label)+'</span><strong>'+esc(value)+'</strong><span>'+esc(desc)+'</span></button>';

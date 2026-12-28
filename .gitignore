@@ -1,0 +1,10 @@
+.env*
+*.dpapi
+*.json
+!vercel.json
+*.sqlite3*
+*.xlsx
+*.csv
+__pycache__/
+historico_importado/
+transferencias_importacoes/

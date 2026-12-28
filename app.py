@@ -1330,7 +1330,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             elif self.path in {"/api/transfers-connection-key", "/api/transfers-connection", "/api/transfers-context", "/api/transfers-browser-connect", "/api/transfers-browser-plan", "/api/transfers-browser-confirm"}:
                 if self.public_mode():
-                    allowed_origins = {os.environ.get("COMERCIAL360_ORIGIN", "").rstrip("/")}
+                    allowed_origins = {self.write_origin()}
                 else:
                     port = self.server.server_port
                     allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}

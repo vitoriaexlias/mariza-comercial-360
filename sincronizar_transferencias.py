@@ -1,7 +1,6 @@
 """Prepara atualizações incrementais da planilha e aplica a leitura verificada."""
 import argparse
 import json
-import os
 import re
 from datetime import date
 from pathlib import Path
@@ -9,9 +8,9 @@ from pathlib import Path
 import transferencias as t
 
 
-SHEET_ID = os.environ.get("COMERCIAL360_TRANSFER_SHEET_ID", "")
-SHEET_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}" if SHEET_ID else ""
-SHEETS = {}
+SHEET_ID = "1VruTOXXS2iIpMqZOZdYFX-XvMdo8DEPiphSi5FK3Tjk"
+SHEET_URL = "https://docs.google.com/spreadsheets/d/" + SHEET_ID
+SHEETS = {"Pendentes": (254420005, "377551701"), "Faturadas": (2037004671, "1641890776"), "Rupturas": (526056938, "1198230925")}
 PLAN = t.HERE / "transferencias_google_plano.json"
 INPUT = t.HERE / "transferencias_google_lote.json"
 

@@ -1,4 +1,4 @@
-"""Vercel entry point for the same routes served by the local application."""
+"""Hosted entry point for the same routes served by the local application."""
 import os
 from email.message import Message
 from http import HTTPStatus
@@ -9,7 +9,9 @@ import app as backend
 
 INITIALIZE = Lock()
 STATIC_PATHS = {"/", "/admin", "/analytics.js", "/logo-mariza.png", "/logo-mariza.jpeg"}
-DEMO = True
+DEMO = os.environ.get("COMERCIAL360_DEMO") == "1"
+HOSTED_OPEN = os.environ.get("COMERCIAL360_HOSTED_OPEN") == "1"
+PRIVATE_HOSTED = os.environ.get("COMERCIAL360_PRIVATE_HOSTED") == "1"
 DEMO_ORIGIN = "https://mariza-comercial-360.vercel.app"
 DEMO_ADMIN_READS = {"/admin", "/api/catalog", "/api/sellers", "/api/registry-templates"}
 DEMO_ADMIN_PREFIXES = ("/api/registry/", "/api/registry-template/")
@@ -18,6 +20,8 @@ DEMO_WRITES = {
     "/api/price", "/api/seller", "/api/registry-import", "/api/analytics",
     "/api/transfers-sheet-file",
 }
+HOSTED_WRITES = DEMO_WRITES | {"/api/commercial-upload", "/api/commercial-import"}
+HOSTED_LOCAL_ONLY = {"/api/sd2", "/api/refresh", "/api/stock-sync", "/api/stock-source"}
 
 
 class Request(backend.Handler):
@@ -52,21 +56,24 @@ class Request(backend.Handler):
         pass
 
     def public_mode(self):
-        return DEMO or super().public_mode()
+        return DEMO or HOSTED_OPEN or PRIVATE_HOSTED or super().public_mode()
 
     def require_admin(self):
-        if DEMO:
+        if DEMO or HOSTED_OPEN:
             path = self.path.split("?", 1)[0]
             if self.command == "GET" and (path in DEMO_ADMIN_READS or path.startswith(DEMO_ADMIN_PREFIXES)):
                 return True
-            if self.command == "POST" and path in DEMO_WRITES:
+            if self.command == "POST" and path in (DEMO_WRITES if DEMO else HOSTED_WRITES):
                 return True
         return super().require_admin()
 
     def write_origin(self):
         if DEMO and self.path in DEMO_WRITES:
             return DEMO_ORIGIN
-        return super().write_origin()
+        origin = super().write_origin()
+        if not origin and (HOSTED_OPEN or PRIVATE_HOSTED) and os.environ.get("RAILWAY_PUBLIC_DOMAIN"):
+            origin = "https://" + os.environ["RAILWAY_PUBLIC_DOMAIN"]
+        return origin
 
     def import_transfer_sheet(self, data):
         if DEMO:
@@ -74,10 +81,10 @@ class Request(backend.Handler):
         return super().import_transfer_sheet(data)
 
     def read_request(self):
-        if DEMO and self.path.split("?", 1)[0] == "/api/transfers":
+        if (DEMO or HOSTED_OPEN) and self.path.split("?", 1)[0] == "/api/transfers":
             snapshot = backend.STATE.transfer_snapshot()
             self.respond({"rows": backend.transferencias.logistic_rows(snapshot),
-                          "sheet_url": None, "checked_at": snapshot["checked_at"],
+                          "sheet_url": None if DEMO else snapshot.get("sheet_url"), "checked_at": snapshot["checked_at"],
                           "sync_source": snapshot.get("source", "demo"), "queued": 0, "connected": False})
             return
         super().read_request()
@@ -86,17 +93,24 @@ class Request(backend.Handler):
 def application(environ, start_response):
     request = Request(environ)
     path = request.path.split("?", 1)[0]
-    if request.command not in {"GET", "POST"}:
+    if PRIVATE_HOSTED and not request.admin_allowed():
+        request.send_response(401)
+        request.send_header("WWW-Authenticate", 'Basic realm="Mariza Comercial 360", charset="UTF-8"')
+        request.send_header("Cache-Control", "no-store")
+    elif request.command not in {"GET", "POST"}:
         request.respond({"error": "Método não permitido."}, 405)
     elif DEMO and (
         request.command == "POST" and path not in DEMO_WRITES | backend.PUBLIC_EXPORTS
         or path in {"/api/history", "/api/sd2", "/api/stock-source"}
     ):
         request.respond({"error": "Esta rotina fica fora da demonstração."}, 404)
+    elif HOSTED_OPEN and (
+        path in HOSTED_LOCAL_ONLY | {"/api/history"}
+        or request.command == "POST" and path not in HOSTED_WRITES | backend.PUBLIC_EXPORTS
+    ):
+        request.respond({"error": "Rotina indisponível nesta implantação."}, 404)
     else:
-        if os.environ.get("VERCEL") and path in {
-            "/api/sd2", "/api/refresh", "/api/stock-sync", "/api/stock-source",
-        }:
+        if os.environ.get("VERCEL") and path in HOSTED_LOCAL_ONLY:
             # These routes belong to the deferred local SD2 or stock connection workflow.
             request.respond({"error": "Rotina disponível na instalação local."}, 404)
         else:
@@ -116,6 +130,9 @@ def application(environ, start_response):
                   'background:#651e23;color:white;padding:8px 12px;border-radius:6px">'
                   'Demonstração · use apenas dados fictícios · alterações temporárias</div>').encode()
         body = body.replace(b"</body>", banner + b"</body>", 1)
+    elif HOSTED_OPEN and path in {"/", "/admin"} and request.status == 200:
+        body = body.replace(b'<body class="public-view">', b'<body class="hosted-open">', 1)
+        body = body.replace(b"<body>", b'<body class="hosted-open" data-start-tab="admin">', 1)
     start_response(f"{request.status} {HTTPStatus(request.status).phrase}", request.response_headers)
     return [body]
 
@@ -125,7 +142,7 @@ def initialize():
         from demo import demo_state
         backend.STATE = demo_state()
         return
-    if os.environ.get("VERCEL") and not (
+    if (HOSTED_OPEN or PRIVATE_HOSTED or os.environ.get("VERCEL")) and not (
         os.environ.get("COMERCIAL360_SUPABASE_URL")
         and os.environ.get("COMERCIAL360_SUPABASE_SECRET_KEY")
         and all(os.environ.get(f"COMERCIAL360_{name}_ONLINE") == "1"

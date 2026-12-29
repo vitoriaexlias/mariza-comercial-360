@@ -6,7 +6,8 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlencode, parse_qs, urlsplit
 from urllib.request import Request, urlopen
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from calendar import monthrange
 from io import BytesIO
 import base64
 import json
@@ -92,7 +93,7 @@ def read_pending(path=PENDING):
         if uf not in REGIONS or not order or dec(cell("Qt. Pend.")) <= 0:
             continue
         seller = cell("Vendedor Pedido")
-        if sku(seller) == "110932" or re.search(r"E[\s-]?COMM?ERCE|E[\s-]?COMMECE", str(seller), re.I):
+        if sku(seller) in {"110932", transferencias.TRANSFER_SELLER} or re.search(r"E[\s-]?COMM?ERCE|E[\s-]?COMMECE", str(seller), re.I):
             continue
         origin = str(cell("Filial"))
         product = cell("Produto")
@@ -424,15 +425,16 @@ def allocate(lines, stocks, overrides, units, complete=False, logistics=(), cast
     pools=defaultdict(list)
     ruptures=defaultdict(list)
     for movement in logistics:
-        if movement.get("destination") != "Guarulhos":
+        if transferencias.transfer_scope(movement) is not True:
             continue
+        recipient = transferencias.destination(movement["destination"])
         if movement.get("kind")=="Rupturas" and movement.get("status")=="Ruptura":
-            ruptures[movement["sku"]].append(movement)
+            ruptures[(recipient,movement["sku"])].append(movement)
         stage=movement.get("stage")
         if not stage or not movement.get("available_qty"):
             continue
         quantity=dec(movement["available_qty"])
-        pools[(movement["sku"],stage)].append([movement,quantity])
+        pools[(recipient,movement["sku"],stage)].append([movement,quantity])
         if stage=="digitada" and "CASTANHAL" in movement["origin"].upper():
             key=(movement["sku"],"Castanhal")
             if key in remaining:
@@ -443,13 +445,13 @@ def allocate(lines, stocks, overrides, units, complete=False, logistics=(), cast
     for row in results:
         key = (row["sku"], "Castanhal")
         row.update(in_transit=None,entered_transfer=None,invoiced_transfer=None,after_transit=None,logistic_refs=[],transfer_ruptures=[])
-        if row["base"] != "Guarulhos" or row["shortage"] is None:
+        if row["base"] not in {"Guarulhos", "Pelotas"} or row["shortage"] is None:
             continue
         need=row["shortage"]
-        row["transfer_ruptures"]=[{k:r.get(k) for k in ("order","rupture_qty","origin","destination","notes")} for r in ruptures.get(row["sku"],[])]
+        row["transfer_ruptures"]=[{k:r.get(k) for k in ("order","rupture_qty","origin","destination","notes")} for r in ruptures.get((row["base"],row["sku"]),[])]
         for stage,field in (("transito","in_transit"),("faturada","invoiced_transfer"),("digitada","entered_transfer")):
             allocated=Decimal(0)
-            for entry in pools[(row["sku"],stage)]:
+            for entry in pools[(row["base"],row["sku"],stage)]:
                 used=min(need,entry[1])
                 if used<=0:
                     continue
@@ -461,11 +463,11 @@ def allocate(lines, stocks, overrides, units, complete=False, logistics=(), cast
             if stage=="transito":row["after_transit"]=need
         if need == 0:
             row.update(transfer=Decimal(0),after_transfer=Decimal(0))
-        elif key in remaining and available[key][0] == row["unit"]:
+        elif row["base"] == "Guarulhos" and key in remaining and available[key][0] == row["unit"]:
             transfer = min(remaining[key], need)
             remaining[key] -= transfer
             row.update(transfer=transfer, after_transfer=need-transfer)
-        elif key not in available and castanhal_balance(row["sku"]) == 0:
+        elif row["base"] == "Guarulhos" and key not in available and castanhal_balance(row["sku"]) == 0:
             row.update(transfer=Decimal(0),after_transfer=need)
     return results
 
@@ -1015,7 +1017,31 @@ class State:
                            "manager_master":hierarchy(seller.get("manager"),managers) if seller else ""})
         return result
 
-    def commercial(self, scope=None, offset=None, requested_version=None):
+    @staticmethod
+    def commercial_period(rows, selected):
+        invoice_days = {row["date"] for row in rows if row["type"] == "Faturado" and row.get("date")}
+        last = max(invoice_days, default="")
+        start, end = selected
+        end = end or last
+        start = start or (end[:7] + "-01" if end else "")
+        if start and end and start > end:
+            raise ValueError("A data inicial precisa ser anterior à data final.")
+        metadata = {"period_from": start, "period_to": end, "last_invoice_date": last,
+                    "years": sorted({day[:4] for day in invoice_days}, reverse=True)}
+        if not start or not end:
+            return [], metadata
+
+        def shift(day, years):
+            original = date.fromisoformat(day)
+            year = original.year - years
+            return original.replace(year=year, day=min(original.day, monthrange(year, original.month)[1])).isoformat()
+
+        windows = [(shift(start, years), shift(end, years)) for years in range(3)]
+        filtered = [row for row in rows if row["type"] != "Transferência"
+                    and any(first <= row["date"] <= last_day for first, last_day in windows)]
+        return filtered, metadata
+
+    def commercial(self, scope=None, offset=None, requested_version=None, period=None):
         with self.history_lock:
             if self.history_store is not None:
                 versions = self.history_store.versions()
@@ -1036,6 +1062,9 @@ class State:
                 rows=self.history["rows"]
                 if scope:
                     rows=[row for row in rows if row.get("scope")==scope]
+                metadata = {}
+                if period is not None:
+                    rows, metadata = self.commercial_period(rows, period)
                 if offset is not None:
                     version = ",".join(sorted((self.history_revision or {}).values()))
                     version += ":" + (self.administration_revision or "")
@@ -1051,9 +1080,9 @@ class State:
                         page.append(row)
                         size += len(encoded) + 1
                     next_offset = offset + len(page)
-                    return {**self.history, "rows": page, "version": version,
+                    return {**self.history, **metadata, "rows": page, "version": version,
                             "next_offset": next_offset if next_offset < len(rows) else None}
-                return {**self.history,"rows":self.seller_links(rows)}
+                return {**self.history,**metadata,"rows":self.seller_links(rows)}
 
     def import_commercial(self, data):
         with self.history_lock:
@@ -1400,7 +1429,17 @@ class Handler(BaseHTTPRequestHandler):
             if scope not in {None,"Sul/Sudeste","Outra região","UF a conferir"}:
                 self.respond({"error":"Região inválida."},400)
             else:
-                if os.environ.get("VERCEL") or "offset" in query:
+                period = None
+                if query.get("window") == ["period"]:
+                    period = tuple(query.get(key, [""])[0] for key in ("from", "to"))
+                    try:
+                        if any(value and (date.fromisoformat(value).isoformat() != value or value < "1903-01-01")
+                               for value in period):
+                            raise ValueError()
+                    except ValueError:
+                        self.respond({"error": "Informe datas válidas para o período."}, 400)
+                        return
+                if os.environ.get("VERCEL") or "offset" in query or period is not None:
                     try:
                         offset = int(query.get("offset", ["0"])[0])
                         if offset < 0:
@@ -1409,7 +1448,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.respond({"error": "Posição do histórico inválida."}, 400)
                         return
                     try:
-                        self.respond(STATE.commercial(scope, offset, query.get("version", [None])[0]))
+                        self.respond(STATE.commercial(scope, offset, query.get("version", [None])[0], period))
                     except PendingConflict as error:
                         self.respond({"error": str(error)}, 409)
                 else:

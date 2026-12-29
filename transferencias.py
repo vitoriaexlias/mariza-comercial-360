@@ -179,17 +179,28 @@ def raw_rows(kind, filename, company="Mariza"):
     try:
         source = iter(book.active.values)
         header = next(source, ())
-        expected = {"Pendentes": {0:"Filial",1:"Data Pedido",4:"Nº Pedido",10:"Produto",21:"Qt. Pend.",30:"Nome Fantasia"},
-                    "Faturadas": {0:"Filial",1:"Data Pedido",2:"Nº Pedido",3:"Data NF",4:"Nota Fiscal",7:"Produto",15:"Qt. Geral",21:"Fantasia"},
-                    "Rupturas": {0:"Empresa",1:"Filial",2:"Data Pedido",3:"Nº Pedido",5:"Produto",6:"Qt. Ruptura"}}[kind]
-        if any(i >= len(header) or norm(header[i]) != norm(label) for i,label in expected.items()):
+        expected = {
+            "Pendentes": {0:"Filial",1:"Data Pedido",4:"Nº Pedido",6:"Data NF",7:"Situação Pedido",
+                          8:"Nota Fiscal",9:"Grupo Produto",10:"Produto",21:"Qt. Pend.",29:"Cliente",30:"Nome Fantasia"},
+            "Faturadas": {0:"Filial",1:"Data Pedido",2:"Nº Pedido",3:"Data NF",4:"Nota Fiscal",
+                          6:"Grupo Produto",7:"Produto",9:"Qt. Faturada",10:"Qt. Ruptura",20:"Cliente",21:"Fantasia"},
+            "Rupturas": {0:"Empresa",1:"Filial",2:"Data Pedido",3:"Nº Pedido",4:"Grupo Produto",5:"Produto",
+                         6:"Qt. Ruptura",11:"Motivo",12:"Observação"},
+        }[kind]
+        normalized = [norm(label) for label in header]
+        if any(normalized.count(norm(label)) != 1 for label in expected.values()):
             raise ValueError("O arquivo não tem o layout do espelho de transferência selecionado.")
-        uf_index = next((i for i, label in enumerate(header) if norm(label) in {"UF DESTINO", "UF CLIENTE", "UF"}), None)
-        city_index = next((i for i, label in enumerate(header) if norm(label) in {"CIDADE DESTINO", "CIDADE CLIENTE", "CIDADE"}), None)
+        columns = {index: normalized.index(norm(label)) for index,label in expected.items()}
+        if kind == "Faturadas":
+            columns[15] = normalized.index("QT. GERAL") if normalized.count("QT. GERAL") == 1 else None
+        uf_index = next((i for i, label in enumerate(normalized) if label in {"UF DESTINO", "UF CLIENTE", "UF"}), None)
+        city_index = next((i for i, label in enumerate(normalized) if label in {"CIDADE DESTINO", "CIDADE CLIENTE", "CIDADE"}), None)
         result=[]
-        for line in source:
+        for raw_line in source:
+            line = {field: raw_line[index] if index is not None and index < len(raw_line) else None
+                    for field,index in columns.items()}
             index=1 if kind!="Rupturas" else 2
-            if len(line)<=max(expected) or not isinstance(line[index],(datetime,date)):
+            if not isinstance(line[index],(datetime,date)):
                 continue
             row={field: None if field in QUANTITIES else "" for field in FIELDS}
             if kind=="Pendentes":
@@ -205,14 +216,14 @@ def raw_rows(kind, filename, company="Mariza"):
                            product=text(line[7]),category=text(line[6]),customer=text(line[20])+" | "+text(line[21]),invoice=text(line[4]),invoice_date=as_date(line[3]),
                            invoiced_qty=as_number(line[9]),general_qty=as_number(line[15]),rupture_qty=as_number(line[10]),erp_status="NF informada no BI",status="Faturada")
                 if row["invoiced_qty"] is None:
-                    row["notes"]="Qt. Faturada vazia no BI. Conferir Qt. Geral antes de confirmar a expedição."
+                    row["notes"]=("Qt. Faturada vazia no BI. Conferir Qt. Geral antes de confirmar a expedição." if row["general_qty"] is not None else "Confirme a quantidade da NF antes de registrar a expedição.")
             else:
                 row.update(company=text(line[0]),origin=text(line[1]),order=text(line[3]),order_date=as_date(line[2]),product=text(line[5]),category=text(line[4]),
                            rupture_qty=as_number(line[6]),erp_status=text(line[11]) or "Ruptura registrada no BI",status="Ruptura",notes=text(line[12]))
-            if uf_index is not None and uf_index < len(line):
-                row["destination_uf"] = text(line[uf_index])
-            if city_index is not None and city_index < len(line) and line[city_index]:
-                city = destination(line[city_index])
+            if uf_index is not None and uf_index < len(raw_line):
+                row["destination_uf"] = text(raw_line[uf_index])
+            if city_index is not None and city_index < len(raw_line) and raw_line[city_index]:
+                city = destination(raw_line[city_index])
                 if norm(row["destination"]) not in {*DESTINATION_UFS, "FRUTA SUL"}:
                     row["destination"] = city
             uf = norm(row.get("destination_uf"))

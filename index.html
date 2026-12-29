@@ -194,7 +194,7 @@ body{color:var(--mariza-ink);background:#f5eff0}
 <button type="button" data-compare-by="category" aria-pressed="false">Categorias</button>
 </div>
 <details class="panel" id="c-ranking-details"><summary>Ver todos os rankings</summary><div class="commercial-rankings" id="c-mini-rankings"></div></details>
-<section class="panel bi-panel"><div class="bi-panel-heading"><div><h2 id="summary-title">Desempenho por vendedor</h2><span id="summary-count" class="subtle"></span><p class="note" id="c-pending-note"></p></div><div class="actions"><select id="c-group" aria-label="Agrupar comparativo"><option value="seller">Vendedores</option><option value="category">Categorias</option><option value="sku">SKUs</option><option value="customer">Clientes</option><option value="supervisor_master">Supervisores</option><option value="manager_master">Gerentes</option><option value="uf">UF</option><option value="branch">Filiais</option></select><select id="c-report-measure" aria-label="Medidas do relatório"><option value="both">Volume e valor</option><option value="quantity">Só volume</option><option value="money">Só valor</option></select><button class="primary" type="button" id="c-report" disabled>Relatório / PDF</button><button id="c-export-comparison" disabled>Exportar CSV</button></div></div><div class="table comparison-table group-comparison"><table><thead id="c-group-head"></thead><tbody id="summary-rows"></tbody><tfoot id="c-group-total"></tfoot></table></div><div class="pagination"><span id="c-group-page-info"></span><div class="actions"><button id="c-group-prev">Anterior</button><button id="c-group-next">Próxima</button></div></div></section>
+<section class="panel bi-panel"><div class="bi-panel-heading"><div><h2 id="summary-title">Desempenho por vendedor</h2><span id="summary-count" class="subtle"></span><p class="note" id="c-pending-note"></p></div><div class="actions"><select id="c-group" aria-label="Agrupar comparativo"><option value="seller">Vendedores</option><option value="category">Categorias</option><option value="sku">SKUs</option><option value="customer">Clientes</option><option value="supervisor_master">Supervisores</option><option value="manager_master">Gerentes</option><option value="uf">UF</option><option value="branch">Filiais</option></select><select id="c-report-measure" aria-label="Medidas do relatório"><option value="both">Volume e valor</option><option value="quantity">Só volume</option><option value="money">Só valor</option></select><button class="primary" type="button" id="c-report" disabled>Relatório / PDF</button><button id="c-export-comparison" disabled>Exportar CSV</button><button type="button" id="c-positivity" data-admin-only>Positivação por supervisor</button></div></div><div class="table comparison-table group-comparison"><table><thead id="c-group-head"></thead><tbody id="summary-rows"></tbody><tfoot id="c-group-total"></tfoot></table></div><div class="pagination"><span id="c-group-page-info"></span><div class="actions"><button id="c-group-prev">Anterior</button><button id="c-group-next">Próxima</button></div></div></section>
 <section class="panel commercial-coverage-panel"><div class="bi-panel-heading"><div><h2>Cobertura comercial</h2><p id="coverage-info" class="note"></p></div><div class="coverage-choices"><button class="card" id="worked"><span>Com venda no filtro</span><strong>—</strong></button><button class="card" id="not-worked"><span>Sem venda no filtro</span><strong>—</strong></button></div></div><div id="coverage-list" class="coverage-people"></div></section>
 <div class="heading"><div><h2>Detalhamento comercial</h2><p id="detail-note">Selecione um cartão para abrir os registros correspondentes.</p></div><button id="download">Exportar seleção CSV</button></div>
 <div class="table"><table><thead id="c-detail-head"></thead><tbody id="c-rows"></tbody></table></div>
@@ -247,6 +247,10 @@ body{color:var(--mariza-ink);background:#f5eff0}
 <p id="stock-import-message" role="status"></p>
 </form></dialog>
 <dialog id="transfer-sku-dialog" style="width:min(860px,94vw)"><div class="heading"><h2 id="transfer-sku-title">Pedidos atendidos pela transferência</h2><button id="transfer-sku-close">Fechar</button></div><div id="transfer-sku-body"></div></dialog>
+<dialog id="c-positivity-dialog"><div class="heading"><h2>Positivação por supervisor</h2><form method="dialog"><button>Fechar</button></form></div>
+<p class="note">Use a categoria ou o produto e o período selecionados no Desempenho Comercial.</p>
+<form id="c-positivity-form"><div class="toolbar"><div class="field"><label for="c-positivity-supervisor">Supervisor</label><select id="c-positivity-supervisor" required></select></div>
+<button class="primary" type="submit">Abrir relatório</button></div><p role="status" id="c-positivity-status"></p></form></dialog>
 <dialog id="transfer-detail-dialog" style="width:min(1000px,94vw)"><div class="heading"><h2>Previsão de transferência do item</h2><button id="transfer-detail-close">Fechar</button></div><div id="transfer-detail-body"></div></dialog>
 <dialog id="client-opportunity-dialog"><div class="heading"><h2 id="client-opportunity-title"></h2><button id="client-opportunity-close">Fechar</button></div><div id="client-opportunity-body"></div></dialog><datalist id="base-list"><option value="Castanhal"><option value="Guarulhos"></datalist>
 <script>
@@ -512,10 +516,10 @@ let cMetricSelection=new Set(cDefaultMetrics);try{const saved=JSON.parse(localSt
 function previousDate(value,years=1){if(!value)return "";const [y,m,d]=value.split("-").map(Number);const last=new Date(y-years,m,0).getDate();return (y-years)+"-"+String(m).padStart(2,"0")+"-"+String(Math.min(d,last)).padStart(2,"0")}
 const cDateLabel=v=>v?v.split("-").reverse().join("/"):"—";
 const cGrowth=(a,b)=>b>0?(a/b-1)*100:null;
-function commercialFilter(start,end,ignoreSeller=false,ignoreProduct=false,source=commercial.rows){
+function commercialFilter(start,end,ignoreSeller=false,ignoreProduct=false,source=commercial.rows,ignoreTeam=false){
  const scope=$("c-scope").value,cl=$("c-client").value,se=$("c-seller").value,su=$("c-supervisor").value,ma=$("c-manager").value,ca=$("c-category").value,pr=$("c-product").value,uf=$("c-uf").value,branch=$("c-branch").value;
  const match=(r,field,value)=>!value||(cDrills[field]!==undefined?String(r[field]||"A conferir")===cDrills[field]:includes(r[field],value));
- return source.filter(r=>r.type!=="Transferência"&&!/^999999(?:\D|$)/.test(r.seller||"")&&(!start||r.date>=start)&&(!end||r.date<=end)&&(!scope||r.scope===scope)&&(!uf||r.uf===uf)&&(!branch||r.branch===branch)&&(!cl||match(r,"customer",cl)||(!cDrills.customer&&includes(r.destination,cl)))&&(ignoreSeller||match(r,"seller",se))&&match(r,"supervisor_master",su)&&match(r,"manager_master",ma)&&(ignoreProduct||((!ca||r.category===ca)&&(!pr||(cDrills.sku!==undefined?String(r.sku)===cDrills.sku:includes(r.product,pr)||includes(r.sku,pr))))));
+ return source.filter(r=>r.type!=="Transferência"&&!/^999999(?:\D|$)/.test(r.seller||"")&&(!start||r.date>=start)&&(!end||r.date<=end)&&(!scope||r.scope===scope)&&(!uf||r.uf===uf)&&(!branch||r.branch===branch)&&(!cl||match(r,"customer",cl)||(!cDrills.customer&&includes(r.destination,cl)))&&(ignoreSeller||match(r,"seller",se))&&(ignoreTeam||(match(r,"supervisor_master",su)&&match(r,"manager_master",ma)))&&(ignoreProduct||((!ca||r.category===ca)&&(!pr||(cDrills.sku!==undefined?String(r.sku)===cDrills.sku:includes(r.product,pr)||includes(r.sku,pr))))));
 }
 function commercialAggregate(rows,group){
  const result=new Map();
@@ -833,6 +837,48 @@ $("c-report").onclick=()=>{
  '</tbody><tfoot><tr><th scope="row">Total</th>'+valueCells(cReportTotal)+(sellersReport?'<td></td>':"")+'</tr></tfoot></table></html>');
  report.document.close();
  report.document.getElementById("print-report").onclick=()=>report.print();
+};
+let positivityRoster=[];
+const sellerCode=value=>normalize(String(value||"").split(/\s+[-|]\s+/)[0]);
+$("c-positivity").onclick=async()=>{
+ const dialog=$("c-positivity-dialog"),select=$("c-positivity-supervisor"),status=$("c-positivity-status"),submit=$("c-positivity-form").querySelector("button");
+ dialog.showModal();submit.disabled=true;status.textContent="Carregando equipe ativa…";
+ try{
+  const [team,supervisors,currentPending]=await Promise.all([api("/api/sellers"),api("/api/registry/supervisors"),api("/api/data")]);
+  pending=currentPending;
+  const labels=new Map(supervisors.map(r=>[sellerCode(r.code),r.code+" - "+r.name]));
+  positivityRoster=team.filter(r=>sellerStatus(r)==="Ativo"&&r.supervisor);
+  const groups=new Map(positivityRoster.map(row=>{const key=sellerCode(row.supervisor);return [key,labels.get(key)||row.supervisor]}));
+  select.innerHTML='<option value="">Selecione</option>'+[...groups].sort((a,b)=>cCollator.compare(a[1],b[1])).map(([key,label])=>'<option value="'+esc(key)+'">'+esc(label)+'</option>').join("");
+  select.value=sellerCode($("c-supervisor").value);
+  status.textContent=groups.size?"":"Nenhum supervisor com vendedores ativos cadastrados.";
+  submit.disabled=!groups.size;
+ }catch(error){status.textContent=error.message}
+};
+$("c-positivity-form").onsubmit=event=>{
+ event.preventDefault();
+ const status=$("c-positivity-status"),select=$("c-positivity-supervisor"),from=$("c-from").value,to=$("c-to").value;
+ const category=$("c-category").value,product=$("c-product").value;
+ if(!category&&!product){status.textContent="Selecione uma categoria ou um produto no painel.";return}
+ if(!commercialLoaded||commercialLoading||JSON.stringify(commercialQuery())!==commercialLoadedScope){status.textContent="Aguarde o carregamento do período selecionado.";return}
+ const team=new Map(positivityRoster.filter(r=>sellerCode(r.supervisor)===select.value).map(r=>[sellerCode(r.code),{name:r.code+" - "+r.name,sold:0,pending:0}]));
+ const open=pending.rows.map(r=>({...r,branch:r.origin,scope:"Sul/Sudeste",quantity:r.demand}));
+ for(const [source,field] of [[commercial.rows.filter(r=>r.type==="Faturado"),"sold"],[open,"pending"]]){
+  for(const r of commercialFilter(from,to,true,false,source,true)){
+   const member=team.get(sellerCode(r.seller_master||r.seller));
+   if(member)member[field]+=Number(r.quantity)||0;
+  }
+ }
+ const rows=[...team.values()].sort((a,b)=>b.sold-a.sold||b.pending-a.pending||cCollator.compare(a.name,b.name));
+ const yes=rows.filter(r=>r.sold>0).length,logo=new URL("/logo-mariza.jpeg",location.href).href;
+ const report=window.open("","_blank","popup,width=1040,height=730");
+ if(!report){status.textContent="Permita a abertura do relatório no navegador.";return}
+ report.opener=null;
+ report.document.write('<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Positivação por supervisor · Mariza</title><style>body{font:14px system-ui;color:#392a2d;margin:26px}header{display:flex;gap:18px;align-items:center;border-bottom:3px solid #a76a71;padding-bottom:12px}img{width:115px}h1{margin:0;color:#62343d}p{margin:6px 0}table{border-collapse:collapse;width:100%;margin-top:16px}th,td{padding:9px 12px;text-align:left;border-bottom:1px solid #e3d9db}thead,tfoot{background:#eedfe1}tbody tr:nth-child(even){background:#f8f4f4}.num{text-align:right}.yes{color:#246341}.no{color:#8b3b47}button{margin-top:12px;padding:8px 12px}@media print{button{display:none}thead{display:table-header-group}tr{break-inside:avoid}}</style><header><img src="'+esc(logo)+'" alt="Mariza Foods"><div><h1>Positivação por supervisor</h1><p>'+esc(select.selectedOptions[0].textContent)+' · '+esc(cDateLabel(from)+" a "+cDateLabel(to))+'</p><p>'+esc([category,product].filter(Boolean).join(" · "))+'</p></div></header><table><thead><tr><th>Vendedor ativo</th><th class="num">Qtd. faturada</th><th class="num">Qtd. pendente</th><th>Situação</th></tr></thead><tbody>'+
+ rows.map(r=>'<tr><td>'+esc(r.name)+'</td><td class="num">'+qty(r.sold)+'</td><td class="num">'+qty(r.pending)+'</td><td class="'+(r.sold>0?"yes":"no")+'">'+(r.sold>0?"Positivou":"Não positivou")+'</td></tr>').join("")+
+ '</tbody><tfoot><tr><th>Total</th><th class="num">'+qty(rows.reduce((v,r)=>v+r.sold,0))+'</th><th class="num">'+qty(rows.reduce((v,r)=>v+r.pending,0))+'</th><th>'+qty(yes)+' positivaram · '+qty(rows.length-yes)+' não positivaram</th></tr></tfoot></table><p>A quantidade pendente considera a carteira atual, filtrada pela data do pedido.</p><button id="print">Imprimir / salvar PDF</button></html>');
+ report.document.close();
+ report.document.getElementById("print").onclick=()=>report.print();
 };
 $("c-export-comparison").onclick=()=>downloadCsv([groupLabels[$("c-group").value],...cComparisonMetrics.map(d=>d[1])],cComparisonRows.map(r=>[r.name,...cComparisonMetrics.map(d=>r[d[0]]==null?"":d[2]==="percent"?cFormat(r[d[0]],"percent"):r[d[0]])]),"mariza-comparativo-desempenho.csv");
 $("download").onclick=()=>{const fields=["type","order","invoice","date","branch","sku","product","category","customer","destination","seller","seller_master","supervisor_master","manager_master","uf","quantity","weight","amount","discount","pending_qty","invoiced_qty","pending_amount","link","source","source_row"],cell=v=>'"'+String(v??"").replace(/"/g,'""')+'"',file=new Blob(["\uFEFF"+fields.join(";")+"\n"+selection.map(r=>fields.map(k=>cell(r[k])).join(";")).join("\n")],{type:"text/csv;charset=utf-8"});const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download="mariza-desempenho.csv";a.click();URL.revokeObjectURL(a.href)};

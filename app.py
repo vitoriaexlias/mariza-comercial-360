@@ -73,33 +73,43 @@ def workbook_rows(path):
 def read_pending(path=PENDING):
     lines = []
     rows = workbook_rows(path)
-    header = next(rows, ())
-    expected = {0:"Filial",1:"Data Pedido",4:"Nº Pedido",9:"Grupo Produto",10:"Produto",
-                11:"Preço",20:"% Desc.",21:"Qt. Pend.",23:"Vl. Pend.",25:"UF",
-                29:"Cliente",33:"Vendedor Pedido"}
-    if any(len(header)<=i or str(header[i]).strip()!=name for i,name in expected.items()):
+    header = [cadastros.norm(value) for value in next(rows, ())]
+    required = ("Filial", "Data Pedido", "Nº Pedido", "Grupo Produto", "Produto",
+                "Preço", "% Desc.", "Qt. Pend.", "Vl. Pend.", "UF", "Cliente", "Vendedor Pedido")
+    if any(header.count(cadastros.norm(name)) != 1 for name in required):
         raise ValueError("O arquivo precisa ter o mesmo cabeçalho do Espelho Pendente do BI.")
+    columns = {name: header.index(cadastros.norm(name)) for name in required}
+    for name in ("Tabela de Preço", "Situação Pedido"):
+        normalized = cadastros.norm(name)
+        if header.count(normalized) == 1:
+            columns[name] = header.index(normalized)
     for index, row in enumerate(rows, 2):
-        if len(row) < 34 or row[25] not in REGIONS or not row[4] or dec(row[21]) <= 0:
+        def cell(name):
+            column = columns.get(name)
+            return row[column] if column is not None and column < len(row) else None
+
+        uf, order = cell("UF"), cell("Nº Pedido")
+        if uf not in REGIONS or not order or dec(cell("Qt. Pend.")) <= 0:
             continue
-        if sku(row[33])=="110932" or re.search(r"E[\s-]?COMM?ERCE|E[\s-]?COMMECE", str(row[33]), re.I):
+        seller = cell("Vendedor Pedido")
+        if sku(seller) == "110932" or re.search(r"E[\s-]?COMM?ERCE|E[\s-]?COMMECE", str(seller), re.I):
             continue
-        origin = str(row[0])
-        # A carteira regional é atendida prioritariamente por Guarulhos.
-        base = "Guarulhos"
-        price=dec(row[11]) if isinstance(row[11],(int,float)) else None
-        discount=dec(row[20]) if isinstance(row[20],(int,float)) else None
-        reference=price/(1-discount) if price is not None and discount is not None and -1<=discount<1 else None
-        lines.append(dict(id=str(index), order=str(row[4]), order_key=origin+"|"+str(row[4]),
-                          date=str(row[1])[:10], origin=origin, base=base, sku=sku(row[10]),
-                          product=str(row[10]), category=str(row[9] or ""), demand=dec(row[21]), value=dec(row[23]),
-                          price=price, reference_price=reference,
-                          uf=row[25], customer=str(row[29]), seller=str(row[33]),
-                          discount=discount, table=row[32], status=row[7]))
+        origin = str(cell("Filial"))
+        product = cell("Produto")
+        reported_price, reported_discount = cell("Preço"), cell("% Desc.")
+        price = dec(reported_price) if isinstance(reported_price, (int, float)) else None
+        discount = dec(reported_discount) if isinstance(reported_discount, (int, float)) else None
+        reference = price / (1 - discount) if price is not None and discount is not None and -1 <= discount < 1 else None
+        lines.append(dict(id=str(index), order=str(order), order_key=origin + "|" + str(order),
+                          date=str(cell("Data Pedido"))[:10], origin=origin, base="Guarulhos", sku=sku(product),
+                          product=str(product), category=str(cell("Grupo Produto") or ""),
+                          demand=dec(cell("Qt. Pend.")), value=dec(cell("Vl. Pend.")),
+                          price=price, reference_price=reference, uf=uf, customer=str(cell("Cliente")),
+                          seller=str(seller), discount=discount, table=cell("Tabela de Preço"), status=cell("Situação Pedido")))
     return sorted(lines, key=lambda r: (r["date"], r["origin"], r["order"], int(r["id"])))
 
 
-def stock_file_rows(raw):
+def stock_file_rows(raw, product_label=False):
     if is_zipfile(BytesIO(raw)):
         try:
             yield from workbook_rows(BytesIO(raw))
@@ -129,16 +139,19 @@ def stock_file_rows(raw):
     if "\0" in source or not source.strip():
         raise ValueError("Selecione uma planilha Excel ou um arquivo de texto com colunas separadas.")
     # The first lines can contain the report title before the real header.
+    sku_headers = {"SKU", "CODIGO", "CODIGO DO PRODUTO"}
+    if product_label:
+        sku_headers.add("PRODUTO")
     for line in islice(StringIO(source), 20):
         for delimiter in (";", "\t", ",", "|"):
             header = next(csv.reader([line], delimiter=delimiter))
-            if len(header) > 1 and any(cadastros.norm(value) in {"SKU", "CODIGO", "CODIGO DO PRODUTO"} for value in header):
+            if len(header) > 1 and any(cadastros.norm(value) in sku_headers for value in header):
                 yield from csv.reader(StringIO(source), delimiter=delimiter)
                 return
     raise ValueError("Formato de estoque não reconhecido. Use Excel, CSV, TSV ou TXT com colunas de SKU e saldo.")
 
 
-def read_manual_stock(data):
+def read_manual_stock(data, known_units=None, previous_stocks=()):
     branch = data.get("branch")
     if branch not in MANUAL_STOCK_HEADERS:
         raise ValueError("Escolha Castanhal ou Guarulhos.")
@@ -147,8 +160,10 @@ def read_manual_stock(data):
     if not raw or len(raw) > 30 * 1024 * 1024:
         raise ValueError("Selecione um arquivo de estoque de até 30 MB.")
     quantity_label, quantity_headers = MANUAL_STOCK_HEADERS[branch]
-    rows = stock_file_rows(raw)
+    rows = stock_file_rows(raw, product_label=branch == "Castanhal")
     columns = {}
+    report_branch = ""
+    combined_product = False
     for row_number, row in enumerate(rows, 1):
         if row_number > 20:
             break
@@ -159,14 +174,24 @@ def read_manual_stock(data):
             "quantity": next((i for label, i in header.items() if label in quantity_headers), None),
             "branch": header.get("FILIAL", header.get("BASE")),
         }
+        combined_product = branch == "Castanhal" and columns["sku"] is None and "PRODUTO" in header
+        if combined_product:
+            columns["sku"] = header["PRODUTO"]
         if columns["sku"] is not None and columns["quantity"] is not None:
             break
+        if len(row) >= 2 and cadastros.norm(row[0]) == "FILIAL":
+            report_branch = cadastros.norm(row[1])
     else:
         columns = {}
     if columns.get("sku") is None or columns.get("quantity") is None:
         raise ValueError(f"O arquivo de {branch} precisa das colunas SKU e {quantity_label}.")
     default_unit = cadastros.norm(data.get("unit"))
-    if columns["unit"] is None and not default_unit:
+    if combined_product and report_branch and not re.search(r"\bCASTANHAL\b", report_branch):
+        raise ValueError("O relatório selecionado não corresponde à filial de Castanhal.")
+    previous_units = {str(code): cadastros.norm(unit) for code, stock_branch, unit, _ in previous_stocks
+                      if stock_branch == branch and unit and unit != "A CONFERIR"}
+    known_units = known_units or {}
+    if not combined_product and columns["unit"] is None and not default_unit:
         raise ValueError("Inclua a coluna UM ou informe a unidade se ela for a mesma para todo o arquivo.")
     stocks = []
     seen = set()
@@ -176,8 +201,21 @@ def read_manual_stock(data):
             return row[index] if index is not None and index < len(row) else None
         if not any(value is not None and str(value).strip() for value in row):
             continue
-        code = sku(cell("sku"))
+        product = cadastros.text(cell("sku"))
+        if combined_product:
+            label = cadastros.norm(product)
+            if label in {"TOTAL", "TOTAL GERAL"} or label.startswith("FILTROS APLICADOS"):
+                continue
+            if not re.fullmatch(r"[^\s]+ - .+", product):
+                raise ValueError(f"Linha {line_number}: o campo Produto precisa conter o SKU e a descrição.")
+        code = sku(product)
         unit = cadastros.norm(cell("unit")) or default_unit
+        if combined_product and not unit:
+            candidates = {cadastros.norm(value) for value in known_units.get(code, ()) if value}
+            previous = previous_units.get(code)
+            if previous:
+                candidates.add(previous)
+            unit = next(iter(candidates)) if len(candidates) == 1 else "A CONFERIR"
         other_branch = next(name for name in BRANCHES if name != branch)
         if other_branch.upper() in cadastros.norm(cell("branch")):
             raise ValueError(f"Linha {line_number}: o arquivo contém estoque de {other_branch}.")
@@ -991,13 +1029,20 @@ class State:
             return counts
 
     def import_manual_stock(self, data):
-        branch, stocks, filename = read_manual_stock(data)
-        imported_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with LOCK:
             self.refresh_manual_stock()
+            if data.get("branch") == "Castanhal":
+                self.refresh_administration()
+            branch, stocks, filename = read_manual_stock(data, self.units, self.snapshot["stocks"])
+            imported_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             other_stocks = [row for row in self.snapshot["stocks"] if row[1] != branch]
             import_history = dict(self.snapshot.get("manual_imports", {}))
-            import_history[branch] = {"name": filename, "at": imported_at, "count": len(stocks)}
+            previous_codes = {str(row[0]) for row in self.snapshot["stocks"] if row[1] == branch}
+            import_history[branch] = {
+                "name": filename, "at": imported_at, "count": len(stocks),
+                "missing_units": sum(unit == "A CONFERIR" and dec(balance) > 0 for _, _, unit, balance in stocks),
+                "absent_skus": len(previous_codes - {row[0] for row in stocks}),
+            }
             castanhal = self.snapshot.get("castanhal_available")
             if branch == "Castanhal":
                 castanhal = {row[0]: row[3] for row in stocks}

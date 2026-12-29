@@ -117,6 +117,44 @@ body{color:var(--mariza-ink);background:#f5eff0}
 #c-ranking-details{margin:14px 0}#c-ranking-details>summary{color:var(--mariza);cursor:pointer;font-weight:650}
 .analytics-tabs{gap:7px}.analytics-tabs button{border-color:var(--mariza-border);border-radius:10px}.analytics-tabs button.active{background:var(--mariza);border-color:var(--mariza);color:#fff}
 .meta-tooltip{color:var(--mariza-ink)}
+/* Shared workspace appearance */
+:root{--mariza:#873845;--mariza-deep:#592832;--mariza-ink:#33292a;--mariza-muted:#655657;--mariza-border:#e4d9d7;--mariza-surface:#fffcfb;--ink:var(--mariza-ink);--line:var(--mariza-border)}
+body{background:#f6f2ef}
+#side-menu{background:#fffcfb;color:#392b2c;border-color:#e4d9d7;box-shadow:2px 0 10px #41202508}
+#side-menu .brand{color:#392b2c}
+#side-menu .brand span{color:#873845}
+#side-menu .nav button,#side-menu .nav a{color:#524142;background:transparent;box-shadow:none}
+#side-menu .nav button:hover,#side-menu .nav a:hover{background:#f5eeeb}
+#side-menu .nav button.active{color:#702e3a;background:#f2e5e6;border-color:#e5d1d4;box-shadow:inset 3px 0 #a64e5d}
+#menu-toggle{color:#6d303a;background:#fffcfb;border-color:#d8c4c4}
+.workspace-hero,#commercial>.workspace-hero,#analytics>.workspace-hero{min-height:0;padding:clamp(16px,2.2vw,28px);margin-bottom:16px;background:#fffcfb;border:1px solid var(--mariza-border);border-left:4px solid #a65a64;border-radius:14px;box-shadow:none}
+.workspace-hero h1,.dashboard-intro.workspace-hero h1{color:#422c30;font-size:clamp(1.45rem,3vw,2.25rem);letter-spacing:-.025em}
+.workspace-hero p{color:var(--mariza-muted)}
+.workspace-hero .actions{flex-wrap:wrap;row-gap:8px}
+.meta-tooltip{width:min(25rem,calc(100vw - 2rem));max-height:min(55vh,420px);overflow:auto;pointer-events:auto}
+.panel,.coverage-chart,.home-workspace,.home-metric,#commercial .panel,#analytics .panel{border-color:var(--mariza-border);border-radius:13px;box-shadow:none}
+.home-workspace:first-child{background:#f7edec}
+.toolbar,#commercial .toolbar,#analytics .toolbar{background:#fffcfb;border-color:var(--mariza-border);gap:10px 12px;box-shadow:none}
+.toolbar .field label{color:#534344;font-size:.82rem;font-weight:650}
+.toolbar :is(input,select){min-height:36px;background:#fff;border-color:#d9cecb}
+.commercial-toolbar{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,153px),1fr));align-items:end}
+.commercial-toolbar .field,.commercial-toolbar .field.wide{min-width:0}
+.commercial-toolbar :is(input,select){width:100%}
+.cards .card,#commercial .commercial-cards .card,#analytics .card{background:#fffcfb;border-color:var(--mariza-border);border-radius:12px;box-shadow:none}
+.cards .card.selected,#commercial .commercial-cards .card.selected{background:#f6e9e9;outline:2px solid #a65a64}
+.cards .card strong,#commercial .commercial-cards .card strong{color:#592832;font-variant-numeric:tabular-nums}
+.table{border-color:var(--mariza-border);scrollbar-color:#cbb6b7 #f7f0ed}
+.table th{background:#eee5e1;color:#483737}
+.table tbody tr:nth-child(even)>td{background-color:#faf6f3}
+.table tbody tr:hover>td{background-color:#f4ebea}
+.table td.num{font-variant-numeric:tabular-nums}
+:where(button,a,input,select,summary):focus-visible{outline:2px solid #873845;outline-offset:3px}
+@media(max-width:640px){
+ .workspace-hero{align-items:flex-start}
+ .workspace-hero .actions{max-width:100%}
+ .commercial-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .commercial-toolbar button{justify-self:start}
+}
 </style></head>
 <body>
 <button id="menu-toggle" aria-label="Ocultar menu" aria-expanded="true" title="Ocultar menu">☰</button><header id="side-menu"><div class="brand"><img src="/logo-mariza.jpeg" alt="Mariza Foods"><div>Comercial <span>360</span></div></div><nav class="nav"><button data-tab="overview" class="active">Painel</button><button data-tab="commercial">Desempenho comercial</button><button data-tab="pending">Carteira pendente</button><button data-tab="transfers">Transferências</button><button data-tab="analytics">Gestão comercial</button><button data-tab="admin">Administração</button><a class="public-admin-link" href="/admin">Área administrativa</a></nav></header>

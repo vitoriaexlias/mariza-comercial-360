@@ -108,9 +108,28 @@ def destination_scope(row):
     return None
 
 
+TRANSFER_ROUTES = {("Castanhal", "Guarulhos"), ("Castanhal", "Pelotas"), ("Guarulhos", "Pelotas")}
+TRANSFER_SELLER = "999999"
+
+
+def transfer_scope(row):
+    seller = row.get("seller")
+    if seller is not None:
+        code = re.split(r"\s*[-|]\s*", text(seller), maxsplit=1)[0]
+        if code != TRANSFER_SELLER and not re.fullmatch(TRANSFER_SELLER + r"\.0+", code):
+            return False
+    origin = destination(row.get("origin"))
+    recipient = destination(row.get("destination"))
+    if origin and origin not in {"Castanhal", "Guarulhos"}:
+        return False
+    if not origin or not recipient:
+        return None
+    return (origin, recipient) in TRANSFER_ROUTES and destination_scope(row) is not False
+
+
 def archived_destination_evidence(batches, archive=None):
     """Find recipient evidence from earlier applied BI exports for unresolved order keys."""
-    wanted={item_id("Pendentes",row)[:4] for batch in batches for row in batch["rows"] if destination_scope(row) is None}
+    wanted={item_id("Pendentes",row)[:4] for batch in batches for row in batch["rows"] if transfer_scope(row) is None}
     evidence=defaultdict(list)
     if not wanted:
         return evidence
@@ -119,7 +138,7 @@ def archived_destination_evidence(batches, archive=None):
         if batch.get("type") not in {"Pendentes","Faturadas"}:
             continue
         for row in batch.get("rows",[]):
-            if destination_scope(row) is not None:
+            if transfer_scope(row) is not None:
                 identity=item_id("Pendentes",row)[:4]
                 if identity in wanted:
                     evidence[identity].append(row)
@@ -127,15 +146,15 @@ def archived_destination_evidence(batches, archive=None):
 
 
 def regional_batches(current, batches, archived_evidence=None):
-    """Filter a complete group of BI imports, linking rupture rows to the recipient."""
+    """Match the allowed routes and reuse order evidence for rupture reports."""
     evidence = defaultdict(list)
     for kind in TABS:
         for row in current.get(kind, []):
-            if destination_scope(row) is not None:
+            if transfer_scope(row) is not None:
                 evidence[item_id("Pendentes", row)[:4]].append(row)
     for batch in batches:
         for row in batch["rows"]:
-            if destination_scope(row) is not None:
+            if transfer_scope(row) is not None:
                 evidence[item_id("Pendentes", row)[:4]].append(row)
 
     result = []
@@ -143,13 +162,13 @@ def regional_batches(current, batches, archived_evidence=None):
         eligible, outside, unresolved = [], [], []
         for raw in batch["rows"]:
             row = dict(raw)
-            scope = destination_scope(row)
+            scope = transfer_scope(row)
             if scope is None:
                 identity=item_id("Pendentes", row)[:4]
                 options = evidence[identity] or (archived_evidence or {}).get(identity,[])
                 exact = [entry for entry in options if entry["sku"] == row["sku"]]
                 options = exact or options
-                scopes = {destination_scope(entry) for entry in options}
+                scopes = {transfer_scope(entry) for entry in options}
                 if len(scopes) == 1:
                     scope = scopes.pop()
                     labels = {entry["destination"] for entry in options if entry.get("destination")}
@@ -195,6 +214,10 @@ def raw_rows(kind, filename, company="Mariza"):
             columns[15] = normalized.index("QT. GERAL") if normalized.count("QT. GERAL") == 1 else None
         uf_index = next((i for i, label in enumerate(normalized) if label in {"UF DESTINO", "UF CLIENTE", "UF"}), None)
         city_index = next((i for i, label in enumerate(normalized) if label in {"CIDADE DESTINO", "CIDADE CLIENTE", "CIDADE"}), None)
+        seller_index = next((i for i, label in enumerate(normalized)
+                             if label in {"VENDEDOR PEDIDO", "VENDEDOR", "CODIGO VENDEDOR", "CODIGO DO VENDEDOR"}), None)
+        if kind in {"Pendentes", "Faturadas"} and seller_index is None:
+            raise ValueError("Inclua a coluna Vendedor no espelho para confirmar o código 999999 da transferência.")
         result=[]
         for raw_line in source:
             line = {field: raw_line[index] if index is not None and index < len(raw_line) else None
@@ -220,11 +243,13 @@ def raw_rows(kind, filename, company="Mariza"):
             else:
                 row.update(company=text(line[0]),origin=text(line[1]),order=text(line[3]),order_date=as_date(line[2]),product=text(line[5]),category=text(line[4]),
                            rupture_qty=as_number(line[6]),erp_status=text(line[11]) or "Ruptura registrada no BI",status="Ruptura",notes=text(line[12]))
+            if seller_index is not None:
+                row["seller"] = text(raw_line[seller_index]) if seller_index < len(raw_line) else ""
             if uf_index is not None and uf_index < len(raw_line):
                 row["destination_uf"] = text(raw_line[uf_index])
             if city_index is not None and city_index < len(raw_line) and raw_line[city_index]:
                 city = destination(raw_line[city_index])
-                if norm(row["destination"]) not in {*DESTINATION_UFS, "FRUTA SUL"}:
+                if city in {recipient for _, recipient in TRANSFER_ROUTES} or norm(row["destination"]) not in DESTINATION_UFS:
                     row["destination"] = city
             uf = norm(row.get("destination_uf"))
             uf = STATE_UFS.get(uf, uf)
@@ -344,7 +369,7 @@ def merge_bi(kind, current, imported, replace_pending=False, company=None, snaps
     incoming={item_id(kind,row) for row in imported}
     if kind=="Pendentes" and replace_pending:
         for identity,row in rows.items():
-            if norm(row["company"]).replace(" ","")==norm(company).replace(" ","") and identity not in incoming and identity not in protected_ids and row["status"] in STATES[kind][:2] and (snapshot_origins is None or (norm(row["origin"]) in snapshot_origins and destination_scope(row) is True)):
+            if norm(row["company"]).replace(" ","")==norm(company).replace(" ","") and identity not in incoming and identity not in protected_ids and row["status"] in STATES[kind][:2] and (snapshot_origins is None or (norm(row["origin"]) in snapshot_origins and transfer_scope(row) is True)):
                 row["status"]="Encerrada no BI"
     for row in imported:
         identity=item_id(kind,row)
@@ -470,6 +495,7 @@ def logistic_rows(snapshot):
     for kind in TABS:
         for r in snapshot["tabs"].get(kind,[]):
             row=dict(r); row["kind"]=kind; row["stage"]=""; row["available_qty"]=0; issue=[]
+            row["route_allowed"] = transfer_scope(row)
             if kind=="Pendentes" and row["status"] in STATES[kind][:2]:
                 row.update(stage="digitada",available_qty=row.get("pending_qty") or 0)
             elif kind=="Faturadas":

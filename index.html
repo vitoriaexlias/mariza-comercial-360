@@ -457,7 +457,9 @@ $("p-rows").onclick=e=>{const b=e.target.closest("[data-logistic]");if(!b)return
 $("transfer-detail-close").onclick=()=>$("transfer-detail-dialog").close();
 function stockImportDetails(){
  const branch=$("stock-branch").value, field=branch==="Castanhal"?"Saldo disponível":"Saldo físico";
- $("stock-import-help").textContent="Use as colunas SKU, UM e "+field+". Informe uma UM única apenas se valer para todas as linhas. A importação substitui só o saldo da filial escolhida.";
+ $("stock-import-help").textContent=(branch==="Castanhal"
+  ?"Use o relatório Análise de Produtos Acabados (PA) do BI ou o modelo com SKU, UM e Saldo disponível. Se o BI não incluir a UM, a plataforma consulta o cadastro e a posição anterior."
+  :"Use as colunas SKU, UM e "+field+".")+" Informe uma UM única apenas se valer para todas as linhas. O arquivo substitui a posição da filial escolhida.";
  const last=pending.manual_stock_imports?.[branch];
  $("stock-import-last").textContent=last?"Última importação · "+last.name+" · "+qty(last.count)+" SKUs · "+new Date(last.at).toLocaleString("pt-BR"):"Nenhum arquivo importado manualmente para esta filial.";
  return field;
@@ -484,7 +486,10 @@ $("stock-import-form").onsubmit=async e=>{
   $("stock-file").value="";
   renderPending();
   stockImportDetails();
-  message.textContent="Estoque de "+branch+" salvo. A carteira foi recalculada.";
+  const imported=pending.manual_stock_imports?.[branch];
+  message.textContent="Estoque de "+branch+" salvo. A carteira foi recalculada."
+   +(imported?.missing_units?" "+qty(imported.missing_units)+" SKU(s) com saldo positivo ficaram sem cobertura até a confirmação da UM.":"")
+   +(imported?.absent_skus?" "+qty(imported.absent_skus)+" SKU(s) da posição anterior ficaram fora do novo arquivo.":"");
  }catch(error){message.textContent=error.message}
  finally{stockImporting=false;button.disabled=false;$("stock-branch").disabled=false}
 };

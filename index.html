@@ -241,6 +241,8 @@ body{color:var(--mariza-ink);background:radial-gradient(ellipse at 98% 0%,#eadcf
 <form id="stock-import-form">
 <div class="toolbar"><div class="field"><label for="stock-branch">Filial</label><select id="stock-branch"><option>Guarulhos</option><option>Castanhal</option></select></div><div class="field"><label for="stock-unit">UM única (opcional)</label><input id="stock-unit" maxlength="16" placeholder="Ex.: CX"></div></div>
 <p class="note" id="stock-import-help"></p><p class="note" id="stock-import-last"></p>
+<label><input type="checkbox" id="stock-complete"> O arquivo contém a posição completa da filial</label>
+<p class="note">Marque se o relatório inclui todos os itens com saldo da filial. Nesse caso, os SKUs ausentes são considerados com saldo zero.</p>
 <div class="field"><label for="stock-file">Arquivo Excel ou CSV</label><input id="stock-file" required type="file"></div>
 <div class="actions"><button type="button" id="stock-template">Baixar modelo CSV</button><button class="primary" id="stock-import-submit" type="submit">Importar e recalcular</button></div>
 <p id="stock-import-message" role="status"></p>
@@ -459,14 +461,14 @@ function stockImportDetails(){
  const branch=$("stock-branch").value, field=branch==="Castanhal"?"Saldo disponível":"Saldo físico";
  $("stock-import-help").textContent=(branch==="Castanhal"
   ?"Use o relatório Análise de Produtos Acabados (PA) do BI ou o modelo com SKU, UM e Saldo disponível. Se o BI não incluir a UM, a plataforma consulta o cadastro e a posição anterior."
-  :"Use as colunas SKU, UM e "+field+".")+" Informe uma UM única apenas se valer para todas as linhas. O arquivo substitui a posição da filial escolhida.";
- const last=pending.manual_stock_imports?.[branch];
- $("stock-import-last").textContent=last?"Última importação · "+last.name+" · "+qty(last.count)+" SKUs · "+new Date(last.at).toLocaleString("pt-BR"):"Nenhum arquivo importado manualmente para esta filial.";
+  :"Use o relatório do WMS de Guarulhos ou o modelo com SKU, UM e "+field+".")+" Informe uma UM única apenas se valer para todas as linhas. O arquivo substitui a posição da filial escolhida.";
+ const last=pending.manual_stock_imports?.[branch], complete=pending.stock_complete_branches?.includes(branch);
+ $("stock-import-last").textContent=last?"Última importação · "+last.name+" · "+qty(last.count)+" SKUs · "+new Date(last.at).toLocaleString("pt-BR")+(complete?" · Posição completa":" · Posição sem confirmação de completude"):"Nenhum arquivo importado manualmente para esta filial.";
  return field;
 }
-$("manual-stock").onclick=()=>{stockImportDetails();$("stock-import-message").textContent="";$("stock-import-dialog").showModal()};
+$("manual-stock").onclick=()=>{$("stock-complete").checked=false;stockImportDetails();$("stock-import-message").textContent="";$("stock-import-dialog").showModal()};
 $("stock-import-close").onclick=()=>$("stock-import-dialog").close();
-$("stock-branch").onchange=()=>{stockImportDetails();$("stock-file").value="";$("stock-unit").value="";$("stock-import-message").textContent=""};
+$("stock-branch").onchange=()=>{$("stock-complete").checked=false;stockImportDetails();$("stock-file").value="";$("stock-unit").value="";$("stock-import-message").textContent=""};
 $("stock-template").onclick=()=>{
  const label=stockImportDetails(), link=document.createElement("a"), url=URL.createObjectURL(new Blob(["\uFEFFSKU;UM;"+label+"\r\n"],{type:"text/csv;charset=utf-8"}));
  link.href=url;link.download="modelo-estoque-"+$("stock-branch").value.toLowerCase()+".csv";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -482,7 +484,7 @@ $("stock-import-form").onsubmit=async e=>{
  try{
   if(file.size>30*1024*1024)throw Error("Arquivo maior que 30 MB.");
   const content=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",",2)[1]);reader.onerror=()=>reject(Error("Não foi possível ler o arquivo."));reader.readAsDataURL(file)});
-  pending=await api("/api/manual",{branch,name:file.name,unit:$("stock-unit").value,content});
+  pending=await api("/api/manual",{branch,name:file.name,unit:$("stock-unit").value,complete:$("stock-complete").checked,content});
   $("stock-file").value="";
   renderPending();
   stockImportDetails();

@@ -151,6 +151,23 @@ def stock_file_rows(raw, product_label=False):
     raise ValueError("Formato de estoque não reconhecido. Use Excel, CSV, TSV ou TXT com colunas de SKU e saldo.")
 
 
+def stock_unit(value, branch):
+    unit = cadastros.norm(value)
+    if unit == "A CONFERIR" or (branch == "Guarulhos" and unit == "MARIZA FOODS - GUARULHOS"):
+        return ""
+    return unit
+
+
+def catalog_unit(candidates):
+    return next(iter(candidates)) if len(candidates) == 1 else None
+
+
+def stock_complete_branches(snapshot):
+    if "complete_branches" in snapshot:
+        return set(snapshot["complete_branches"])
+    return {row[1] for row in snapshot["stocks"]} if snapshot.get("complete") else set()
+
+
 def read_manual_stock(data, known_units=None, previous_stocks=()):
     branch = data.get("branch")
     if branch not in MANUAL_STOCK_HEADERS:
@@ -164,6 +181,7 @@ def read_manual_stock(data, known_units=None, previous_stocks=()):
     columns = {}
     report_branch = ""
     combined_product = False
+    wms_report = False
     for row_number, row in enumerate(rows, 1):
         if row_number > 20:
             break
@@ -177,6 +195,13 @@ def read_manual_stock(data, known_units=None, previous_stocks=()):
         combined_product = branch == "Castanhal" and columns["sku"] is None and "PRODUTO" in header
         if combined_product:
             columns["sku"] = header["PRODUTO"]
+        wms_report = branch == "Guarulhos" and {
+            "UNIDADE", "CODIGO DO PRODUTO", "SALDO FISICO", "SALDO RESERVADO", "SALDO DISPONIVEL"
+        } <= header.keys()
+        if wms_report:
+            columns["branch"] = header["UNIDADE"]
+            if columns["unit"] == header["UNIDADE"]:
+                columns["unit"] = None
         if columns["sku"] is not None and columns["quantity"] is not None:
             break
         if len(row) >= 2 and cadastros.norm(row[0]) == "FILIAL":
@@ -188,10 +213,11 @@ def read_manual_stock(data, known_units=None, previous_stocks=()):
     default_unit = cadastros.norm(data.get("unit"))
     if combined_product and report_branch and not re.search(r"\bCASTANHAL\b", report_branch):
         raise ValueError("O relatório selecionado não corresponde à filial de Castanhal.")
-    previous_units = {str(code): cadastros.norm(unit) for code, stock_branch, unit, _ in previous_stocks
-                      if stock_branch == branch and unit and unit != "A CONFERIR"}
+    previous_units = {str(code): value for code, stock_branch, unit, _ in previous_stocks
+                      if stock_branch == branch and (value := stock_unit(unit, branch))}
     known_units = known_units or {}
-    if not combined_product and columns["unit"] is None and not default_unit:
+    catalog_stock = combined_product or wms_report
+    if not catalog_stock and columns["unit"] is None and not default_unit:
         raise ValueError("Inclua a coluna UM ou informe a unidade se ela for a mesma para todo o arquivo.")
     stocks = []
     seen = set()
@@ -209,16 +235,17 @@ def read_manual_stock(data, known_units=None, previous_stocks=()):
             if not re.fullmatch(r"[^\s]+ - .+", product):
                 raise ValueError(f"Linha {line_number}: o campo Produto precisa conter o SKU e a descrição.")
         code = sku(product)
-        unit = cadastros.norm(cell("unit")) or default_unit
-        if combined_product and not unit:
-            candidates = {cadastros.norm(value) for value in known_units.get(code, ()) if value}
-            previous = previous_units.get(code)
-            if previous:
-                candidates.add(previous)
-            unit = next(iter(candidates)) if len(candidates) == 1 else "A CONFERIR"
+        unit = stock_unit(cell("unit"), branch) or default_unit
+        if catalog_stock and not unit:
+            candidates = known_units.get(code, set())
+            unit = catalog_unit(candidates) if candidates else previous_units.get(code)
+            unit = unit or "A CONFERIR"
+        branch_label = cadastros.norm(cell("branch"))
         other_branch = next(name for name in BRANCHES if name != branch)
-        if other_branch.upper() in cadastros.norm(cell("branch")):
+        if other_branch.upper() in branch_label:
             raise ValueError(f"Linha {line_number}: o arquivo contém estoque de {other_branch}.")
+        if wms_report and not re.search(r"\bGUARULHOS\b", branch_label):
+            raise ValueError(f"Linha {line_number}: a unidade do WMS precisa ser Guarulhos.")
         if not code or not unit or code in seen:
             raise ValueError(f"Linha {line_number}: SKU ou unidade ausente, ou SKU duplicado ({code}).")
         raw_balance = cadastros.text(cell("quantity"))
@@ -346,12 +373,14 @@ def allocate(lines, stocks, overrides, units, complete=False, logistics=(), cast
         key = (str(code), branch)
         if key in available:
             raise ValueError("Saldo duplicado: "+str(key))
-        available[key] = (str(unit).upper(), dec(quantity))
-    published_branches={branch for _,branch in available}
+        unit = stock_unit(unit, branch) or catalog_unit(units.get(str(code), set()))
+        available[key] = (unit, dec(quantity))
+    published_branches = {branch for _, branch in available}
+    complete_branches = published_branches if complete is True else set(complete or ()) & published_branches
     def physical(code, branch):
         if (code,branch) in available:
             return available[(code,branch)][1]
-        if complete and branch in published_branches:
+        if branch in complete_branches:
             return Decimal(0)
         return None
     remaining = {k: max(Decimal(0), v[1]) for k,v in available.items() if k[1]!="Castanhal"}
@@ -373,8 +402,7 @@ def allocate(lines, stocks, overrides, units, complete=False, logistics=(), cast
         base = overrides.get(row["order_key"]) or row["base"]
         code = row["sku"]
         key = (code, base)
-        candidates = units.get(code, set())
-        unit = next(iter(candidates)) if len(candidates)==1 else None
+        unit = catalog_unit(units.get(code, set()))
         if key not in available and physical(code,base) is not None and unit:
             available[key]=(unit,Decimal(0))
             remaining[key]=Decimal(0)
@@ -812,9 +840,16 @@ class State:
 
     def update_units(self):
         self.units = defaultdict(set)
-        for p in self.prices:
-            if p["unit"]:
-                self.units[p["sku"]].add(str(p["unit"]).upper())
+        for price in self.prices:
+            unit = cadastros.norm(price.get("unit"))
+            if unit and unit != "A CONFERIR":
+                self.units[price["sku"]].add(unit)
+        registered = defaultdict(set)
+        for product in self.admin.get("products", {}).values():
+            unit = cadastros.norm(product.get("unit"))
+            if unit and unit != "A CONFERIR":
+                registered[product["sku"]].add(unit)
+        self.units.update(registered)
 
     def apply_administration(self, snapshot):
         sources = snapshot.get("sources", {})
@@ -1031,12 +1066,15 @@ class State:
     def import_manual_stock(self, data):
         with LOCK:
             self.refresh_manual_stock()
-            if data.get("branch") == "Castanhal":
-                self.refresh_administration()
+            self.refresh_administration()
             branch, stocks, filename = read_manual_stock(data, self.units, self.snapshot["stocks"])
             imported_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             other_stocks = [row for row in self.snapshot["stocks"] if row[1] != branch]
             import_history = dict(self.snapshot.get("manual_imports", {}))
+            complete_branches = stock_complete_branches(self.snapshot)
+            complete_branches.discard(branch)
+            if data.get("complete") is True:
+                complete_branches.add(branch)
             previous_codes = {str(row[0]) for row in self.snapshot["stocks"] if row[1] == branch}
             import_history[branch] = {
                 "name": filename, "at": imported_at, "count": len(stocks),
@@ -1052,7 +1090,7 @@ class State:
                 "manual_imports": import_history,
                 "version": "manual",
                 "created_at": imported_at,
-                "complete": False,
+                "complete_branches": sorted(complete_branches),
             }
             allocate([], updated["stocks"], {}, {})
             if self.stock_store is None:
@@ -1147,10 +1185,11 @@ class State:
     def data(self):
         with LOCK:
             transfers=self.transfer_snapshot()
-            return dict(rows=self.seller_links(allocate(self.lines,self.snapshot["stocks"],self.overrides,self.units,self.snapshot.get("complete",False),transferencias.logistic_rows(transfers),self.snapshot.get("castanhal_available"),self.priority_orders)),
+            return dict(rows=self.seller_links(allocate(self.lines,self.snapshot["stocks"],self.overrides,self.units,stock_complete_branches(self.snapshot),transferencias.logistic_rows(transfers),self.snapshot.get("castanhal_available"),self.priority_orders)),
                         priority_orders=sorted(self.priority_orders),
                         castanhal_available=self.snapshot.get("castanhal_available") is not None,source=self.sync,version=self.snapshot.get("version"),date=self.snapshot.get("created_at"),
                         stock_branches={branch:sum(1 for _,b,_,_ in self.snapshot["stocks"] if b==branch) for branch in BRANCHES},
+                        stock_complete_branches=sorted(stock_complete_branches(self.snapshot)),
                         manual_stock_imports=self.snapshot.get("manual_imports", {}),
                         transfer_checked_at=transfers.get("checked_at"),transfer_sheet_url=transfers.get("sheet_url"),transfer_source=transfers.get("source","google"),
                         prices=len(self.prices), tables=len({(r["company"],r["table"]) for r in self.prices}),

@@ -157,6 +157,8 @@ def regional_batches(current, batches, archived_evidence=None):
             if transfer_scope(row) is not None:
                 evidence[item_id("Pendentes", row)[:4]].append(row)
 
+    preserved = [item_id("Pendentes", row) for row in current.get("Pendentes", [])
+                 if transfer_scope(row) is not True]
     result = []
     for batch in batches:
         eligible, outside, unresolved = [], [], []
@@ -182,7 +184,7 @@ def regional_batches(current, batches, archived_evidence=None):
                 unresolved.append(row)
         result.append({**batch, "rows": eligible, "outside_count": len(outside), "unresolved_count": len(unresolved),
                        "snapshot_origins": sorted({norm(row["origin"]) for row in batch["rows"]}),
-                       "protected_ids": [item_id("Pendentes", row) for row in unresolved]})
+                       "protected_ids": preserved + [item_id("Pendentes", row) for row in unresolved]})
     return result
 
 

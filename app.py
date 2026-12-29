@@ -845,11 +845,15 @@ class State:
             if unit and unit != "A CONFERIR":
                 self.units[price["sku"]].add(unit)
         registered = defaultdict(set)
+        confirmed = defaultdict(set)
         for product in self.admin.get("products", {}).values():
             unit = cadastros.norm(product.get("unit"))
             if unit and unit != "A CONFERIR":
                 registered[product["sku"]].add(unit)
+            if product.get("confirmed_unit"):
+                confirmed[product["sku"]].add(product["confirmed_unit"])
         self.units.update(registered)
+        self.units.update(confirmed)
 
     def apply_administration(self, snapshot):
         sources = snapshot.get("sources", {})
@@ -914,15 +918,25 @@ class State:
         with LOCK:
             self.refresh_administration()
             current = self.registry(kind)
-            overrides, counts = cadastros.merge(kind, current, rows, self.admin.get(kind, {}), filename)
+            imported = rows
+            if kind == "products":
+                imported = [{**row, "confirmed_unit": stock_unit(row["unit"], "")} for row in rows]
+            overrides, counts = cadastros.merge(kind, current, imported, self.admin.get(kind, {}), filename)
             updated = {**self.admin, kind: overrides}
             if kind == "prices" and (counts["new"] or counts["updated"]):
                 price_records = {p["id"]: p for p in self.price_source}
                 price_records.update(overrides)
                 affected = {cadastros.row_key("products", row) for row in rows}
-                products = [p for p in cadastros.derived_products(price_records.values())
-                            if cadastros.row_key("products", p) in affected]
-                product_overrides, _ = cadastros.merge("products", self.registry("products"), products,
+                current_products = self.registry("products")
+                confirmed_units = {cadastros.row_key("products", product): product["confirmed_unit"]
+                                   for product in current_products if product.get("confirmed_unit")}
+                products = []
+                for product in cadastros.derived_products(price_records.values()):
+                    key = cadastros.row_key("products", product)
+                    if key in affected:
+                        product["unit"] = confirmed_units.get(key, product["unit"])
+                        products.append(product)
+                product_overrides, _ = cadastros.merge("products", current_products, products,
                                                        self.admin.get("products", {}), filename)
                 updated["products"] = product_overrides
             if kind == "products":

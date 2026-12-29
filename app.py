@@ -367,13 +367,15 @@ def save_json(path, value):
     temporary.replace(path)
 
 
-def allocate(lines, stocks, overrides, units, complete=False, logistics=(), castanhal_available=None, priority_orders=()):
+def allocate(lines, stocks, overrides, units, complete=False, logistics=(), castanhal_available=None, priority_orders=(),
+             castanhal_units=None):
     available = {}
     for code, branch, unit, quantity in stocks:
         key = (str(code), branch)
         if key in available:
             raise ValueError("Saldo duplicado: "+str(key))
-        unit = stock_unit(unit, branch) or catalog_unit(units.get(str(code), set()))
+        candidates = castanhal_units if branch == "Castanhal" and castanhal_units is not None else units
+        unit = stock_unit(unit, branch) or catalog_unit(candidates.get(str(code), set()))
         available[key] = (unit, dec(quantity))
     published_branches = {branch for _, branch in available}
     complete_branches = published_branches if complete is True else set(complete or ()) & published_branches
@@ -839,21 +841,28 @@ class State:
         return list(rows.values())
 
     def update_units(self):
-        self.units = defaultdict(set)
+        units_by_product = defaultdict(set)
         for price in self.prices:
             unit = cadastros.norm(price.get("unit"))
             if unit and unit != "A CONFERIR":
-                self.units[price["sku"]].add(unit)
+                units_by_product[price["company"], price["sku"]].add(unit)
         registered = defaultdict(set)
         confirmed = defaultdict(set)
         for product in self.admin.get("products", {}).values():
+            key = product["company"], product["sku"]
             unit = cadastros.norm(product.get("unit"))
             if unit and unit != "A CONFERIR":
-                registered[product["sku"]].add(unit)
+                registered[key].add(unit)
             if product.get("confirmed_unit"):
-                confirmed[product["sku"]].add(product["confirmed_unit"])
-        self.units.update(registered)
-        self.units.update(confirmed)
+                confirmed[key].add(product["confirmed_unit"])
+        units_by_product.update(registered)
+        units_by_product.update(confirmed)
+        self.units = defaultdict(set)
+        self.castanhal_units = {}
+        for (company, code), units in units_by_product.items():
+            self.units[code].update(units)
+            if company == "Mariza":
+                self.castanhal_units[code] = units
 
     def apply_administration(self, snapshot):
         sources = snapshot.get("sources", {})
@@ -1081,7 +1090,8 @@ class State:
         with LOCK:
             self.refresh_manual_stock()
             self.refresh_administration()
-            branch, stocks, filename = read_manual_stock(data, self.units, self.snapshot["stocks"])
+            units = self.castanhal_units if data.get("branch") == "Castanhal" else self.units
+            branch, stocks, filename = read_manual_stock(data, units, self.snapshot["stocks"])
             imported_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             other_stocks = [row for row in self.snapshot["stocks"] if row[1] != branch]
             import_history = dict(self.snapshot.get("manual_imports", {}))
@@ -1199,7 +1209,7 @@ class State:
     def data(self):
         with LOCK:
             transfers=self.transfer_snapshot()
-            return dict(rows=self.seller_links(allocate(self.lines,self.snapshot["stocks"],self.overrides,self.units,stock_complete_branches(self.snapshot),transferencias.logistic_rows(transfers),self.snapshot.get("castanhal_available"),self.priority_orders)),
+            return dict(rows=self.seller_links(allocate(self.lines,self.snapshot["stocks"],self.overrides,self.units,stock_complete_branches(self.snapshot),transferencias.logistic_rows(transfers),self.snapshot.get("castanhal_available"),self.priority_orders,self.castanhal_units)),
                         priority_orders=sorted(self.priority_orders),
                         castanhal_available=self.snapshot.get("castanhal_available") is not None,source=self.sync,version=self.snapshot.get("version"),date=self.snapshot.get("created_at"),
                         stock_branches={branch:sum(1 for _,b,_,_ in self.snapshot["stocks"] if b==branch) for branch in BRANCHES},

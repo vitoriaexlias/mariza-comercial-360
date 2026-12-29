@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     COMERCIAL360_STOCK_ONLINE=1 \
     COMERCIAL360_TRANSFERS_ONLINE=1 \
     COMERCIAL360_HISTORY_ONLINE=1
-RUN pip install --no-cache-dir openpyxl==3.1.5 gunicorn==23.0.0 \
+RUN pip install --no-cache-dir openpyxl==3.1.5 xlrd==2.0.2 gunicorn==23.0.0 \
     && useradd --create-home appuser
 COPY --chown=appuser:appuser . .
 USER appuser

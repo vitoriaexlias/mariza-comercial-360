@@ -6,7 +6,10 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from zipfile import BadZipFile
+
 from openpyxl import Workbook, load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 
 
 HERE = Path(__file__).resolve().parent
@@ -27,7 +30,10 @@ def source(kind, target=IMPORTED):
 
 
 def read_sheet(file):
-    book = load_workbook(file, read_only=True, data_only=True)
+    try:
+        book = load_workbook(file, read_only=True, data_only=True)
+    except (BadZipFile, InvalidFileException, KeyError, OSError) as error:
+        raise ValueError("Use uma planilha Excel do espelho selecionado. O nome pode ser qualquer um.") from error
     try:
         rows = iter(book.active.values)
         header = tuple(next(rows, ()))
@@ -152,8 +158,6 @@ def import_report(kind, raw, target=IMPORTED, *, current=None, publish=None):
 
 
 def import_request(data):
-    if not str(data.get("name", "")).lower().endswith(".xlsx"):
-        raise ValueError("Selecione um arquivo XLSX exportado do BI.")
     raw = base64.b64decode(data["content"], validate=True)
     if len(raw) > 30 * 1024 * 1024:
         raise ValueError("Arquivo maior que 30 MB. Divida a exportação por período.")

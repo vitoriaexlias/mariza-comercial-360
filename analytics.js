@@ -127,7 +127,7 @@ function renderDiscount(rows){
  const result=[...groupRows(rows,analysisGroup)].map(([key,items])=>{const good=items.filter(r=>r.discount!=null&&Math.abs(r.discount)<=1&&r.discount<1&&r.amount>0);const b=good.reduce((s,r)=>s+r.amount/(1-r.discount),0),n=sum(good,"amount");const matched=items.filter(r=>analysisTable&&r.quantity>0&&comparisons.get(r.sku)?.length===1);const difference=matched.reduce((s,r)=>s+r.amount-comparisons.get(r.sku)[0].price*r.quantity,0);return [key,money(sum(items,"amount")),pct(ratio(b-n,b)),money(b-n),items.filter(r=>r.discount!=null&&Math.abs(r.discount)<=1&&limit(r)!=null&&r.discount*100>limit(r)+1e-8).length,items.filter(r=>r.discount==null||Math.abs(r.discount)>1).length,matched.length,matched.length?money(difference):"—"]});
  aTable([labelFor[analysisGroup],"Faturamento","Desconto ponderado","Desconto estimado","Acima do limite","Desconto não validado","Itens com tabela","Diferença vs tabela atual*"],result,"Política e preço praticado","* Simulação com quantidade da origem e preço atual de SKU único na tabela selecionada; confirme a unidade comercial antes de usar na negociação.");
 }
-function renderClients(){
+function collectClientOpportunities(previewLimit=Infinity){
  const from=getA("a-from"),until=getA("a-to"),priorFrom=previousDate(from),priorTo=previousDate(until);
  const scoped=analysisAll.filter(r=>r.type==="Faturado"&&r.amount>0&&r.date&&(!until||r.date<=until)&&(!getA("a-scope")||r.scope===getA("a-scope"))&&(!getA("a-branch")||r.branch===getA("a-branch"))&&r.customer);
  const inPeriod=r=>(!from||r.date>=from)&&(!until||r.date<=until);
@@ -149,8 +149,8 @@ function renderClients(){
   const latest=history.reduce((a,b)=>a.date>=b.date?a:b);
   if(!analysisFilter(latest,false,false))continue;
   const all=history.filter(productMatch),bought=all.filter(inPeriod),before=all.filter(r=>!from||r.date<from);
-  if(!all.length)continue;
-  const dates=[...new Set(all.map(r=>r.date))].sort(),last=dates.at(-1),first=bought.map(r=>r.date).sort()[0],lastBefore=before.map(r=>r.date).sort().at(-1);
+  const activity=all.length?all:history;
+  const dates=[...new Set(activity.map(r=>r.date))].sort(),last=dates.at(-1),first=bought.map(r=>r.date).sort()[0],lastBefore=before.map(r=>r.date).sort().at(-1);
   const gap=first&&lastBefore?dayDiff(first,lastBefore):null;
   const state=!bought.length?"Sem compra no período":!before.length?"Primeira compra observada":gap>=90?"Recuperado (90+ dias)":"Ativo";
   const prior=all.filter(r=>r.date>=priorFrom&&r.date<=priorTo),sales=sum(bought,"amount"),previousSales=sum(prior,"amount");
@@ -158,11 +158,18 @@ function renderClients(){
   const recoveredProducts=[...groupRows(before,"sku")].filter(([sku])=>activeSkus.has(String(sku))&&!currentSkus.has(String(sku))).map(([sku,items])=>({sku,product:items.at(-1).product,category:items.at(-1).category||"A conferir",last:items.map(r=>r.date).sort().at(-1),sales:sum(items.filter(r=>r.date>=priorFrom&&r.date<=priorTo),"amount")})).sort((a,b)=>b.sales-a.sales||b.last.localeCompare(a.last));
   const localPeers=peersByUF.get(latest.uf),peer=localPeers?.size?localPeers:regionalPeers,peerLabel=localPeers?.size?"UF "+latest.uf:"recorte regional";
   const offers=[...peer.values()].filter(p=>!oldSkus.has(String(p.sku))&&productMatch(p)&&p.customers.size>0).map(p=>({sku:p.sku,product:p.product,category:p.category,customers:p.customers.size,sales:p.sales,reason:oldCategories.has(p.category)?"Ampliar categoria já comprada":"Nova categoria"})).sort((a,b)=>b.customers-a.customers||b.sales-a.sales);
+  if(!all.length&&!offers.length)continue;
   const categories=new Map();
   for(const p of offers.filter(p=>!oldCategories.has(p.category)&&p.category!=="A conferir")){if(!categories.has(p.category))categories.set(p.category,{name:p.category,products:0,customers:0});const c=categories.get(p.category);c.products++;c.customers=Math.max(c.customers,p.customers)}
   const missing=[...categories.values()].sort((a,b)=>b.customers-a.customers||b.products-a.products);
   result.push({customer,state,last,days:until?dayDiff(until,last):0,invoices:new Set(bought.map(r=>r.branch+"|"+r.invoice+"|"+r.date)).size,sales,previousSales,loss:Math.max(0,previousSales-sales),decline:previousSales>0&&sales<previousSales,avg:dates.length>1?dayDiff(last,dates[0])/(dates.length-1):null,mix:currentMix.size,missing,offers,recoveredProducts,seller:latest.seller||"A conferir",uf:latest.uf||"—",peerLabel});
+  if(offers.length||recoveredProducts.length)previewLimit--;
+  if(previewLimit<=0)break;
  }
+ return result;
+}
+function renderClients(){
+ const result=collectClientOpportunities();
  clientDetails=new Map(result.map(r=>[r.customer,r]));
  const isActive=r=>r.state!=="Sem compra no período", hasMix=r=>r.offers.length>0||r.recoveredProducts.length>0;
  const statusOptions=[["","Todos"],["active","Com compra"],["inactive","Sem compra"],["decline","Queda de faturamento"],["overdue","90+ dias sem compra"],["recovered","Recuperados"],["new","Primeira compra"],["mix","Com oportunidade de mix"]];
@@ -191,16 +198,34 @@ function renderABC(rows){
  setControls('<div class="field"><label>Curva ABC por</label><select id="a-abc-group">'+optionList([["customer","Cliente"],["product","Produto"],["category","Categoria"]],abcGroup)+'</select></div>');$("a-abc-group").onchange=e=>{abcGroup=e.target.value;analysisPage=0;renderAnalysis()};
  aTable([labelFor[abcGroup],"Faturamento","Participação","Acumulado","Classe"],result,"Curva ABC","Grupos ordenados por receita positiva. A classe que cruza o corte mantém a classe do início do intervalo. Grupos com receita não positiva ficam fora da curva.");
 }
+function goalProgress(){
+ const from=getA("a-from").slice(0,7),to=getA("a-to").slice(0,7),region=getA("a-scope");
+ const goals=Object.values(analysisConfig.goals||{}).filter(g=>g.month>=from&&g.month<=to);
+ const key=(month,level,target)=>JSON.stringify([month,level,target]);
+ const totals=new Map(goals.map(g=>[key(g.month,g.level,g.target),{actual:0,units:0}]));
+ const levels=[...new Set(goals.map(g=>g.level))],months=new Set(goals.map(g=>g.month));
+ if(goals.length)for(const row of analysisAll){
+  const month=row.date?.slice(0,7);
+  if(row.type!=="Faturado"||!months.has(month)||(region&&row.scope!==region))continue;
+  for(const level of levels){
+   const actual=totals.get(key(month,level,row[level]));
+   if(actual){
+    actual.actual+=Number(row.amount)||0;
+    actual.units+=Number(row.quantity)||0;
+   }
+  }
+ }
+ return {goals,actuals:goals.map(g=>totals.get(key(g.month,g.level,g.target)))};
+}
 function renderGoals(rows){
- const goals=Object.values(analysisConfig.goals||{}).filter(g=>g.month>=getA("a-from").slice(0,7)&&g.month<=getA("a-to").slice(0,7));
- const goalActual=g=>analysisAll.filter(r=>r.type==="Faturado"&&r.date.startsWith(g.month)&&r[g.level]===g.target&&(!getA("a-scope")||r.scope===getA("a-scope")));
- const actuals=goals.map(g=>{const matching=goalActual(g);return {actual:sum(matching,"amount"),units:sum(matching,"quantity")}});
+ const progress=goalProgress(),{goals,actuals}=progress;
  const result=goals.map((g,i)=>{const {actual,units}=actuals[i];return[g.month,labelFor[g.level],g.target,money(g.value),money(actual),pct(ratio(actual,g.value)),g.units==null?"—":qty(g.units),qty(units),g.units==null?"—":pct(ratio(units,g.units))]});
  $("a-cards").innerHTML=aCard("Metas cadastradas",goals.length,"Mês e responsável")+aCard("Metas alcançadas",actuals.filter((a,i)=>a.actual>=goals[i].value).length,"Receita faturada")+aCard("Faturamento selecionado",money(sum(rows,"amount")),"Sem duplicar níveis de gestão");
  setControls('<div class="toolbar"><div class="field"><label>Mês</label><input type="month" id="a-goal-month" value="'+esc(getA("a-to").slice(0,7))+'"></div><div class="field"><label>Nível</label><select id="a-goal-level">'+optionList([["seller","Vendedor"],["supervisor_master","Supervisor"],["manager_master","Gerente"]],"seller")+'</select></div><div class="field wide"><label>Responsável</label><select id="a-goal-target"></select></div><div class="field"><label>Meta R$</label><input type="number" id="a-goal-value" min="0" step=".01"></div><div class="field"><label>Meta volume (opcional)</label><input type="number" id="a-goal-units" min="0" step=".001"></div><button class="primary" id="a-goal-save">Salvar meta</button></div><p class="note">Realizado de cada meta corresponde ao mês completo disponível, à região e ao responsável selecionado; não soma metas de níveis distintos.</p>');
  const targets=()=>options("a-goal-target",[...new Set(analysisAll.filter(r=>r.type==="Faturado").map(r=>r[$("a-goal-level").value]).filter(Boolean))],"Selecione");targets();$("a-goal-level").onchange=targets;
  $("a-goal-save").onclick=async()=>{try{await saveAnalysis({action:"goal",month:$("a-goal-month").value,level:$("a-goal-level").value,target:$("a-goal-target").value,value:$("a-goal-value").value,units:$("a-goal-units").value})}catch(e){alert(e.message)}};
  aTable(["Mês","Nível","Responsável","Meta R$","Realizado R$","Atingimento","Meta volume","Volume faturado","Atingimento volume"],result,"Metas versus realizado","Metas ainda não fornecidas devem ser cadastradas no formulário. O volume soma a unidade comercial informada na origem.");
+ return progress;
 }
 function renderService(rows){
  const pend=analysisPending.filter(r=>analysisFilter(r,false)),history=analysisAll.filter(r=>r.type!=="Transferência"&&analysisFilter(r)),loss=history.filter(r=>r.type==="Ruptura"),bonus=history.filter(r=>r.type==="Bonificação"),known=pend.filter(r=>r.shortage!=null);
@@ -210,9 +235,62 @@ function renderService(rows){
  const result=[...groups].map(k=>{const p=open.get(k)||[],h=hist.get(k)||[],known=p.filter(r=>r.shortage!=null),ok=known.filter(r=>r.shortage===0);return[k,money(sum(p,"value")),p.length,ok.length,known.length-ok.length,p.length-known.length,p.filter(r=>r.transfer>0).length,money(sum(h.filter(r=>r.type==="Ruptura"),"amount")),money(sum(h.filter(r=>r.type==="Bonificação"),"amount"))]});
  aTable([labelFor[analysisGroup],"Carteira R$","Itens pendentes","Atendidos","Com falta","A conferir","Transf. sugerida (itens)","Ruptura R$","Bonificação R$"],result,"Nível de atendimento e ocorrências","Não agrega unidades de produtos diferentes. A previsão de transferências está disponível na carteira e no painel logístico.");
 }
+let managementPreview={key:null,history:null,catalog:null,customers:[]};
+let linkedOpportunity=null;
+function applyLinkedOpportunity(){
+ if(!linkedOpportunity)return;
+ const {category,product}=linkedOpportunity;
+ linkedOpportunity=null;
+ $("a-category").value=category;
+ $("a-product").value=product;
+ clientStatus="mix";
+ selectAnalysis("clients");
+}
+$("c-find-opportunities").onclick=()=>{
+ linkedOpportunity={category:$("c-category").value,product:$("c-product").value};
+ document.querySelector('[data-tab="analytics"]').click();
+ if(analysisReady&&analysisLoadedScope===getA("a-scope"))applyLinkedOpportunity();
+ window.scrollTo({top:0});
+};
+function renderManagementVisuals(progress){
+ const panel=$("management-visuals");
+ panel.hidden=!["overview","clients","goals"].includes(analysisModule);
+ if(panel.hidden)return;
+ const key=JSON.stringify(["a-from","a-to","a-scope","a-branch","a-client","a-seller","a-supervisor","a-manager","a-category","a-product"].map(getA));
+ let customers;
+ if(analysisModule==="clients"){
+  customers=[...clientDetails.values()];
+ }else{
+  if(managementPreview.key!==key||managementPreview.history!==analysisAll||managementPreview.catalog!==analysisCatalog){
+   managementPreview={key,history:analysisAll,catalog:analysisCatalog,customers:collectClientOpportunities(12)};
+  }
+  customers=managementPreview.customers;
+  clientDetails=new Map(customers.map(customer=>[customer.customer,customer]));
+ }
+ const cards=customers.flatMap(customer=>{
+  const offer=customer.offers[0],recovery=customer.recoveredProducts[0];
+  if(offer)return [{customer,item:offer,detail:offer.reason,score:offer.customers}];
+  return recovery?[{customer,item:recovery,detail:"Produto para recuperar",score:0}]:[];
+ }).sort((a,b)=>b.score-a.score).slice(0,3);
+ $("a-opportunity-visual").innerHTML=cards.map(({customer,item,detail})=>
+  '<button type="button" class="opportunity-card" data-opportunity-client="'+esc(customer.customer)+'"><strong>'+esc(item.category)+'</strong><span>'+esc(item.product)+'</span><small>'+esc(customer.customer+' · '+customer.seller)+'</small><small>'+esc(detail)+'</small></button>'
+ ).join("")||'<p class="note">Nenhuma oportunidade identificada para os filtros atuais.</p>';
+ const {goals,actuals}=progress||goalProgress();
+ const latest=[...goals.map((goal,i)=>({goal,actual:actuals[i].actual}))].sort((a,b)=>b.goal.month.localeCompare(a.goal.month));
+ $("a-goal-visual").innerHTML=latest.slice(0,5).map(({goal,actual})=>{
+  const share=goal.value>0?100*actual/goal.value:0,gap=Math.max(0,goal.value-actual);
+  const completion=goal.value>0?pct(ratio(actual,goal.value)):"Sem meta de faturamento";
+  return '<div class="goal-visual-row"><div><strong>'+esc(goal.target)+'</strong><span>'+esc(completion)+'</span></div><div class="commercial-rank-track" aria-hidden="true"><span style="--bar:'+Math.min(100,Math.max(0,share))+'%"></span></div><small>'+esc(goal.month+' · '+money(actual)+' de '+money(goal.value)+(gap?' · faltam '+money(gap):""))+'</small></div>';
+ }).join("")||'<p class="note">Nenhuma meta cadastrada no período selecionado.</p>';
+}
+$("a-opportunity-visual").onclick=event=>{
+ const card=event.target.closest("[data-opportunity-client]");
+ if(card)openClientOpportunity(card.dataset.opportunityClient);
+};
 function renderAnalysis(){
  if(!analysisReady)return;const rows=analysisAll.filter(r=>r.type==="Faturado"&&analysisFilter(r));
- ({overview:renderOverview,team:renderTeam,margin:renderMargin,discount:renderDiscount,clients:renderClients,abc:renderABC,goals:renderGoals,service:renderService}[analysisModule])(rows);
+ const progress=({overview:renderOverview,team:renderTeam,margin:renderMargin,discount:renderDiscount,clients:renderClients,abc:renderABC,goals:renderGoals,service:renderService}[analysisModule])(rows);
+ renderManagementVisuals(progress);
 }
 async function loadAnalytics(){
  if(analysisLoading)return;analysisLoading=true;const requestedScope=getA("a-scope");let retry=false;
@@ -223,7 +301,7 @@ async function loadAnalytics(){
  const dates=analysisAll.filter(r=>r.type==="Faturado"&&r.date).map(r=>r.date).sort();
  latestInvoiceDate=dates.at(-1)||"";
  if(!$("a-to").value&&latestInvoiceDate){$("a-to").value=latestInvoiceDate;$("a-from").value=latestInvoiceDate.slice(0,4)+"-01-01";$("a-period").value="year"}
- options("a-category",analysisAll.map(r=>r.category),"Todas");options("a-branch",analysisAll.map(r=>r.branch),"Todas");analysisReady=true;setMetaStatus("a-status","Faturamento disponível até "+latestInvoiceDate.split("-").reverse().join("/"));renderAnalysis();
+ options("a-category",analysisAll.map(r=>r.category),"Todas");options("a-branch",analysisAll.map(r=>r.branch),"Todas");analysisReady=true;setMetaStatus("a-status","Faturamento disponível até "+latestInvoiceDate.split("-").reverse().join("/"));if(linkedOpportunity)applyLinkedOpportunity();else renderAnalysis();
  }catch(e){setMetaStatus("a-status",e.message,"warning","Análise a conferir")}finally{analysisLoading=false;if(retry)loadAnalytics()}
 }
 $("a-tabs").onclick=e=>{const b=e.target.closest("[data-module]");if(b)selectAnalysis(b.dataset.module)};

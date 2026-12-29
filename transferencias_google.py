@@ -8,7 +8,10 @@ import time
 from io import BytesIO
 from urllib.request import Request, urlopen
 from urllib.error import URLError
+from zipfile import BadZipFile
+
 from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 
 import transferencias as t
 import sincronizar_transferencias as s
@@ -194,12 +197,13 @@ def import_sheet_snapshot(data, *, publish=None):
     It refreshes the local snapshot without altering the Google spreadsheet or
     acknowledging any BI files still waiting to be uploaded.
     """
-    if not str(data.get("name", "")).lower().endswith(".xlsx"):
-        raise ValueError("Selecione o Excel baixado da planilha Google de transferências.")
     raw=base64.b64decode(data["content"],validate=True)
     if len(raw)>30*1024*1024:
         raise ValueError("Arquivo maior que 30 MB.")
-    workbook=load_workbook(BytesIO(raw),read_only=True,data_only=True)
+    try:
+        workbook=load_workbook(BytesIO(raw),read_only=True,data_only=True)
+    except (BadZipFile, InvalidFileException, KeyError, OSError) as error:
+        raise ValueError("Selecione o Excel baixado da planilha Google de transferências. O nome pode ser qualquer um.") from error
     try:
         if set(workbook.sheetnames)!=set(t.TABS):
             raise ValueError("O arquivo precisa conter as três abas Pendentes, Faturadas e Rupturas da planilha Google.")

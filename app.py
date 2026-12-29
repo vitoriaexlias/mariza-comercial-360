@@ -18,7 +18,13 @@ import threading
 import time
 import unicodedata
 from tempfile import TemporaryDirectory
+import csv
+from io import StringIO
+from itertools import islice
+from zipfile import BadZipFile, is_zipfile
+
 from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
@@ -93,6 +99,45 @@ def read_pending(path=PENDING):
     return sorted(lines, key=lambda r: (r["date"], r["origin"], r["order"], int(r["id"])))
 
 
+def stock_file_rows(raw):
+    if is_zipfile(BytesIO(raw)):
+        try:
+            yield from workbook_rows(BytesIO(raw))
+        except (BadZipFile, InvalidFileException, KeyError, OSError, ValueError) as error:
+            raise ValueError("Não foi possível ler a planilha Excel. Exporte como XLSX ou CSV.") from error
+        return
+    if raw.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
+        try:
+            import xlrd
+        except ImportError as error:
+            raise ValueError("Para importar Excel antigo neste ambiente, exporte o arquivo como XLSX ou CSV.") from error
+        try:
+            book = xlrd.open_workbook(file_contents=raw, on_demand=True)
+            try:
+                sheet = book.sheet_by_index(0)
+                for number in range(sheet.nrows):
+                    yield sheet.row_values(number)
+            finally:
+                book.release_resources()
+        except (xlrd.XLRDError, OSError, IndexError) as error:
+            raise ValueError("Não foi possível ler o arquivo XLS. Exporte como XLSX ou CSV.") from error
+        return
+    try:
+        source = raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
+    except UnicodeDecodeError:
+        source = raw.decode("cp1252", errors="replace")
+    if "\0" in source or not source.strip():
+        raise ValueError("Selecione uma planilha Excel ou um arquivo de texto com colunas separadas.")
+    # The first lines can contain the report title before the real header.
+    for line in islice(StringIO(source), 20):
+        for delimiter in (";", "\t", ",", "|"):
+            header = next(csv.reader([line], delimiter=delimiter))
+            if len(header) > 1 and any(cadastros.norm(value) in {"SKU", "CODIGO", "CODIGO DO PRODUTO"} for value in header):
+                yield from csv.reader(StringIO(source), delimiter=delimiter)
+                return
+    raise ValueError("Formato de estoque não reconhecido. Use Excel, CSV, TSV ou TXT com colunas de SKU e saldo.")
+
+
 def read_manual_stock(data):
     branch = data.get("branch")
     if branch not in MANUAL_STOCK_HEADERS:
@@ -102,7 +147,7 @@ def read_manual_stock(data):
     if not raw or len(raw) > 30 * 1024 * 1024:
         raise ValueError("Selecione um arquivo de estoque de até 30 MB.")
     quantity_label, quantity_headers = MANUAL_STOCK_HEADERS[branch]
-    rows = cadastros.sheet_rows(raw, filename)
+    rows = stock_file_rows(raw)
     columns = {}
     for row_number, row in enumerate(rows, 1):
         if row_number > 20:
@@ -651,12 +696,13 @@ class State:
 
     def import_pending(self, data):
         filename=str(data.get("name",""))
-        if not filename.lower().endswith(".xlsx"):
-            raise ValueError("Selecione um arquivo XLSX do Espelho Pendente.")
         raw=base64.b64decode(data["content"],validate=True)
         if len(raw)>30*1024*1024:
             raise ValueError("Arquivo maior que 30 MB.")
-        lines=read_pending(BytesIO(raw))
+        try:
+            lines=read_pending(BytesIO(raw))
+        except (BadZipFile, InvalidFileException, KeyError, OSError) as error:
+            raise ValueError("Selecione uma planilha Excel do Espelho Pendente. O nome pode ser qualquer um.") from error
         with LOCK:
             if self.pending_store is not None:
                 self.refresh_pending_store()
@@ -919,8 +965,8 @@ class State:
                 counts = import_commercial_report(data)
             else:
                 kind = data.get("type")
-                if kind not in REPORTS or not str(data.get("name", "")).lower().endswith(".xlsx"):
-                    raise ValueError("Selecione o tipo de espelho e um arquivo XLSX.")
+                if kind not in REPORTS:
+                    raise ValueError("Selecione o tipo de espelho que deseja importar.")
                 versions = self.history_store.versions()
                 previous = versions.get(HISTORY_KEYS[kind])
                 if previous is None:

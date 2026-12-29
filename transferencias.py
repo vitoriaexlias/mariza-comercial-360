@@ -11,7 +11,10 @@ from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
 
+from zipfile import BadZipFile
+
 from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 from pending_store import TransfersStore
 
 
@@ -423,12 +426,15 @@ def save_sync(matrices, url, path=SYNC, source="google"):
 
 def stage_import(data):
     filename=text(data.get("name"));kind=data.get("type");company=text(data.get("company"))
-    if not filename.lower().endswith(".xlsx") or company not in {"Mariza","Fruta Sul"}:
-        raise ValueError("Selecione a empresa e o arquivo XLSX de transferência.")
+    if company not in {"Mariza","Fruta Sul"}:
+        raise ValueError("Selecione a empresa de origem da transferência.")
     binary=base64.b64decode(data["content"],validate=True)
     if len(binary)>30*1024*1024:
         raise ValueError("Arquivo maior que 30 MB.")
-    rows=raw_rows(kind,BytesIO(binary),company)
+    try:
+        rows=raw_rows(kind,BytesIO(binary),company)
+    except (BadZipFile, InvalidFileException, KeyError, OSError) as error:
+        raise ValueError("Selecione uma planilha Excel do espelho de transferência. O nome pode ser qualquer um.") from error
     name = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid4().hex + ".json"
     batch = {"type":kind,"source":Path(filename).name,"company":company,
              "replace_pending":bool(data.get("replace_pending")) if kind=="Pendentes" else False,"rows":rows}
